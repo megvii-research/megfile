@@ -24,6 +24,7 @@ from megfile.interfaces import (
 from megfile.lib.compare import is_same_file
 from megfile.lib.compat import fspath
 from megfile.lib.compat.local_uri import file_uri, local_path
+from megfile.lib.fnmatch import _compile_pattern
 from megfile.lib.glob import iglob
 from megfile.lib.joinpath import path_join
 from megfile.lib.url import get_url_scheme
@@ -822,7 +823,7 @@ class FSPath(URIPath):
         callback: Optional[Callable[[int], None]] = None,
         followlinks: bool = False,
         overwrite: bool = True,
-    ):
+    ) -> None:
         """File copy on file system
         Copy content (excluding meta date) of file on `src_path` to `dst_path`.
         `dst_path` must be a complete file name
@@ -845,25 +846,20 @@ class FSPath(URIPath):
         :param followlinks: False if regard symlink as file, else True
         :param overwrite: whether or not overwrite file when exists, default is True
         """
-        dst_path = fspath(dst_path)
-        if not overwrite and os.path.exists((dst_path)):
+        dst_path = local_path(fspath(dst_path))
+        if not overwrite and os.path.exists(dst_path):
             return
 
-        try:
-            self._copyfile(dst_path, callback=callback, followlinks=followlinks)
-        except FileNotFoundError as error:
-            # Prevent the dst_path directory from being created when src_path does not
-            # exist
-            dst_parent_dir = os.path.dirname(dst_path)
-            if (
-                dst_parent_dir
-                and dst_parent_dir != "."
-                and error.filename in (dst_path, dst_parent_dir)
-            ):
-                self.from_path(dst_parent_dir).mkdir(parents=True, exist_ok=True)
-                self._copyfile(dst_path, callback=callback, followlinks=followlinks)
-            else:
-                raise
+        dst_parent = os.path.dirname(dst_path)
+        if dst_parent not in ("", ".") and not os.path.exists(dst_parent):
+            source = self.path_without_protocol
+            from_fd = isinstance(source, int)
+            mode = os.stat(source, follow_symlinks=from_fd or followlinks).st_mode
+            # Let copy2 report directories and named pipes before creating anything.
+            if from_fd or not (stat_isdir(mode) or stat_isfifo(mode)):
+                os.makedirs(dst_parent, exist_ok=True)
+
+        self._copyfile(dst_path, callback=callback, followlinks=followlinks)
 
     def sync(
         self,
@@ -1040,6 +1036,24 @@ class FSPath(URIPath):
         """
         self._check_int_path()
         return pathlib.Path(self.path_without_protocol).parts  # pyre-ignore[6]
+
+    def match(self, pattern: str) -> bool:
+        """Match a local path using native case and separator rules.
+
+        :param pattern: A glob for a path suffix, a full path, or a file URI.
+        :returns: Whether the path matches the pattern.
+        """
+        self._check_int_path()
+        match = _compile_pattern(os.path.normcase(pattern).replace(os.sep, "/"))
+        path = pathlib.PurePath(os.path.normcase(self.path_without_protocol))
+        native = path.as_posix()
+        uri = os.path.normcase(self.as_uri()).replace(os.sep, "/")
+        if match(native) or match(uri):
+            return True
+        # A rooted Windows pattern can omit the drive or UNC share.
+        if path.drive and match(native[len(path.drive) :]):
+            return True
+        return any(match("/".join(path.parts[i:])) for i in range(1, len(path.parts)))
 
     def chmod(self, mode: int, *, follow_symlinks: bool = True):
         """

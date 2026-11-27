@@ -1,3 +1,4 @@
+import os
 import pathlib
 
 import pytest
@@ -228,14 +229,47 @@ def test_joinpath():
     assert FSPath("foo").joinpath("bar", "baz") == FSPath("foo/bar/baz")
 
 
-def test_match():
+def test_match() -> None:
+    """Match a local path or a file URI using the platform's case rules."""
     assert FSPath("a/b.py").match("*.py")
     assert FSPath("file://a/b/c.py").match("b/*.py")
     assert not FSPath("file://a/b/c.py").match("file://a/*.py")
     assert FSPath("file://a.py").match("file://*.py")
     assert FSPath("a/b.py").match("file://a/b.py")
     assert not FSPath("a/b.py").match("file://*.py")
-    assert not FSPath("a/b.py").match("*.Py")
+    assert FSPath("a/b.py").match("*.Py") == (os.name == "nt")
+
+
+def test_match_complete_path(tmp_path: pathlib.Path) -> None:
+    """Include the first component when matching relative and absolute paths."""
+    assert FSPath("report.csv").match("*.csv")
+    assert FSPath("reports/report.csv").match("reports/*.{csv,txt}")
+    target = FSPath(tmp_path / "reports" / "2025" / "report.csv")
+    assert target.match(str(tmp_path / "reports" / "**" / "*.csv"))
+    assert target.match("reports/**/*.csv")
+    assert not target.match(str(tmp_path / "*.csv"))
+    assert not target.match("reports/*.csv")
+
+
+def test_match_native_separators() -> None:
+    """Use native separator rules for local and URI patterns."""
+    path = FSPath("file://logs/Reports/Final.TXT")
+    windows = os.name == "nt"
+    assert path.match(r"Reports\*.TXT") == windows
+    assert path.match(r"file://LOGS\reports/*.txt") == windows
+    assert not path.match("file://reports/*.TXT")
+    assert FSPath(r"logs\report.txt").match("logs/*.txt") == windows
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows drive and UNC anchors")
+@pytest.mark.parametrize("root", ["C:", "//server/share"])
+def test_match_windows_anchor(root: str) -> None:
+    """Match rooted patterns while respecting an explicit drive or UNC share."""
+    path = FSPath(root + "/Logs/Report.TXT")
+    assert path.match(root.lower() + r"\logs\*.txt")
+    assert path.match(r"\logs\*.txt")
+    assert not path.match(r"D:\logs\*.txt")
+    assert not path.match(r"\\server\other\logs\*.txt")
 
 
 def test_relative_to():

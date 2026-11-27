@@ -1,6 +1,9 @@
 import os
+import shutil
+from pathlib import Path
 
 import pytest
+from pyfakefs.fake_filesystem import FakeFilesystem
 
 from megfile.fs_path import FSPath
 from megfile.lib.compat import fspath
@@ -66,29 +69,59 @@ def test_rename(fs):
         assert f.read() == "test1"
 
 
-def test_copy_symlink(fs):
+def test_copy_symlink(fs: FakeFilesystem) -> None:
+    """Create parent directories for a dangling link when copying the link itself."""
     os.symlink("test", "symlink")
     assert FSPath("symlink").is_symlink() is True
 
     with pytest.raises(FileNotFoundError):
-        FSPath("symlink").copy("test2", followlinks=True)
+        FSPath("symlink").copy("nested/test2", followlinks=True)
+    assert not os.path.exists("nested")
 
-    FSPath("symlink").copy("test1", followlinks=False)
-    assert FSPath("test1").is_symlink() is True
+    FSPath("symlink").copy("nested/test1", followlinks=False)
+    assert os.readlink("nested/test1") == "test"
 
 
-def test_copy(fs):
+@pytest.mark.parametrize("use_uri", [False, True], ids=["native", "file-uri"])
+def test_copy_creates_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_uri: bool
+) -> None:
+    """Copy into missing directories even if the OS omits the error filename."""
+    source = tmp_path / "source"
+    target = tmp_path / "new" / "nested" / "copy"
+    copy2 = shutil.copy2
+
+    def copy_without_filename(src: str, dst: str, *, follow_symlinks: bool) -> str:
+        """Model the filename-less error from the Windows copy operation."""
+        try:
+            return copy2(src, dst, follow_symlinks=follow_symlinks)
+        except FileNotFoundError:
+            raise FileNotFoundError("path not found") from None
+
+    monkeypatch.setattr(shutil, "copy2", copy_without_filename)
+    destination = target.as_uri() if use_uri else target
+    with pytest.raises(FileNotFoundError):
+        FSPath(source).copy(destination)
+    assert not (tmp_path / "new").exists()
+
+    source.write_bytes(b"contents")
+    FSPath(source).copy(destination)
+    assert target.read_bytes() == b"contents"
+
+
+def test_copy(fs: FakeFilesystem) -> None:
+    """Copy from an open file descriptor into a new directory."""
     with open("test", "wb") as f:
         f.write(b"test")
 
-    def callback(length):
+    def callback(length: int) -> None:
         assert length == len("test")
 
     with open("test", "rb") as f:
         file_descriptor = f.fileno()
-        FSPath(file_descriptor).copy("test2", callback=callback)
+        FSPath(file_descriptor).copy("nested/test2", callback=callback)
 
-    with open("test2", "r") as f:
+    with open("nested/test2", "r") as f:
         assert f.read() == "test"
 
 

@@ -406,14 +406,15 @@ def test_joinpath(oss_alias):
     )
 
 
-def test_match(oss_alias):
+def test_match(oss_alias: PropertyMock) -> None:
+    """Use the underlying filesystem's match rules, including through aliases."""
     assert SmartPath("a/b.py").match("*.py")
     assert SmartPath("file://a/b/c.py").match("b/*.py")
     assert not SmartPath("file://a/b/c.py").match("file://a/*.py")
     assert SmartPath("file://a.py").match("file://*.py")
     assert SmartPath("a/b.py").match("file://a/b.py")
     assert not SmartPath("a/b.py").match("file://*.py")
-    assert not SmartPath("a/b.py").match("*.Py")
+    assert SmartPath("a/b.py").match("*.Py") == (os.name == "nt")
 
     assert SmartPath("s3://a/b.py").match("*.py")
     assert SmartPath("s3://a/b.py").match("s3://a/b.py")
