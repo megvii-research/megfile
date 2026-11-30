@@ -131,7 +131,7 @@ def test_fs_abspath(filesystem):
     with open("/test/dir/1.txt", "w") as f:
         f.write("test")
     os.chdir("/test/dir")
-    assert fs.fs_abspath("1.txt") == "/test/dir/1.txt"
+    assert fs.fs_abspath("1.txt") == os.path.abspath("/test/dir/1.txt")
 
 
 def test_fs_listdir(filesystem):
@@ -148,7 +148,7 @@ def test_fs_realpath__fs_islink(filesystem):
     os.symlink("/test/dir/1.txt", "/test/dir/link.txt")
     assert fs.fs_islink("/test/dir/link.txt") is True
     assert fs.fs_islink("/test/dir/1.txt") is False
-    assert fs.fs_realpath("/test/dir/link.txt") == "/test/dir/1.txt"
+    assert fs.fs_realpath("/test/dir/link.txt") == os.path.abspath("/test/dir/1.txt")
 
 
 def test_fs_relpath(filesystem):
@@ -406,7 +406,7 @@ def test_fs_stat2(filesystem, mocker):
         st_size = 5
 
     def fake_lstat(path):
-        if "/folderA/fileA" in path:
+        if os.path.abspath(path) == os.path.abspath("/folderA/fileA"):
             return FakeStat()
         return real_stat(path)
 
@@ -459,8 +459,8 @@ def test_fs_access(filesystem):
     assert fs.fs_access("file", Access.READ) is True
     assert fs.fs_access("file", Access.WRITE) is True
     os.chmod("./file", 0o000)
-    assert fs.fs_access("file", Access.READ) is False
-    assert fs.fs_access("file", Access.WRITE) is False
+    assert fs.fs_access("file", Access.READ) == os.access("file", os.R_OK)
+    assert fs.fs_access("file", Access.WRITE) == os.access("file", os.W_OK)
 
     with pytest.raises(TypeError):
         fs.fs_access("folder", "r")
@@ -547,7 +547,7 @@ def test_fs_makedirs(filesystem):
 
     with pytest.raises(FileExistsError) as error:
         fs.fs_makedirs("folder/blah/../folder")
-    assert "folder/folder" in str(error.value)
+    assert os.path.abspath(error.value.filename) == os.path.abspath("folder/folder")
 
     fs.fs_makedirs("folder/folder", exist_ok=True)
 
@@ -605,7 +605,7 @@ def test_fs_walk_empty(filesystem):
         <nothing>
     """
     os.mkdir("A")
-    assert list(fs.fs_walk("/A")) == [("/A", [], [])]
+    assert list(fs.fs_walk("/A")) == [(os.path.normpath("/A"), [], [])]
     assert list(fs.fs_walk("./A")) == [("A", [], [])]
     assert list(fs.fs_walk("A")) == [("A", [], [])]
 
@@ -620,7 +620,9 @@ def test_fs_walk_empty(filesystem):
     os.mkdir("A")
     os.symlink("A", "B")
     assert fs.fs_exists("B", followlinks=True) is True
-    assert list(fs.fs_walk("/B", followlinks=True)) == [("/B", [], [])]
+    assert list(fs.fs_walk("/B", followlinks=True)) == [
+        (os.path.normpath("/B"), [], [])
+    ]
     assert list(fs.fs_walk("./B", followlinks=True)) == [("B", [], [])]
     assert list(fs.fs_walk("B", followlinks=True)) == [("B", [], [])]
 
@@ -634,7 +636,7 @@ def test_fs_walk_skip_link(filesystem):
     os.symlink("A", "/A/link")
     assert list(fs.fs_walk("A")) == [("A", [], ["link"])]
     assert list(fs.fs_walk("./A")) == [("A", [], ["link"])]
-    assert list(fs.fs_walk("/A")) == [("/A", [], ["link"])]
+    assert list(fs.fs_walk("/A")) == [(os.path.normpath("/A"), [], ["link"])]
 
 
 def test_fs_walk_not_skip_link(filesystem):
@@ -652,9 +654,9 @@ def test_fs_walk_not_skip_link(filesystem):
     with open("/A/folder1/file", "w") as f:
         f.write("")
     assert fs.fs_exists("/A/folder1/file", followlinks=True) is True
-    os.symlink("/A/folder1/file", "/A/link")
+    os.symlink(os.path.abspath("A/folder1/file"), "A/link")
     assert fs.fs_exists("/A/folder1/file") is True
-    os.symlink("/A", "/B/link")
+    os.symlink(os.path.abspath("A"), "B/link", target_is_directory=True)
     assert list(fs.fs_walk("A/link")) == []
     assert list(fs.fs_walk("./A/link")) == []
     assert list(fs.fs_walk("/A/link")) == []
@@ -663,16 +665,16 @@ def test_fs_walk_not_skip_link(filesystem):
     assert fs.fs_exists("B/link", followlinks=True) is True
     assert fs.fs_isfile("B/link", followlinks=True) is False
     assert list(fs.fs_walk("B/link", followlinks=True)) == [
-        ("B/link", ["folder1"], ["link"]),
-        ("B/link/folder1", [], ["file"]),
+        (os.path.normpath("B/link"), ["folder1"], ["link"]),
+        (os.path.normpath("B/link/folder1"), [], ["file"]),
     ]
     assert list(fs.fs_walk("./B/link", followlinks=True)) == [
-        ("B/link", ["folder1"], ["link"]),
-        ("B/link/folder1", [], ["file"]),
+        (os.path.normpath("B/link"), ["folder1"], ["link"]),
+        (os.path.normpath("B/link/folder1"), [], ["file"]),
     ]
     assert list(fs.fs_walk("/B/link", followlinks=True)) == [
-        ("/B/link", ["folder1"], ["link"]),
-        ("/B/link/folder1", [], ["file"]),
+        (os.path.normpath("/B/link"), ["folder1"], ["link"]),
+        (os.path.normpath("/B/link/folder1"), [], ["file"]),
     ]
 
 
@@ -691,19 +693,19 @@ def test_fs_walk_with_lexicographical_order(filesystem):
         f1.write("")
         f2.write("")
     assert list(fs.fs_walk("/A")) == [
-        ("/A", ["folder1", "folder2"], ["file1", "file2"]),
-        ("/A/folder1", [], []),
-        ("/A/folder2", [], []),
+        (os.path.normpath("/A"), ["folder1", "folder2"], ["file1", "file2"]),
+        (os.path.normpath("/A/folder1"), [], []),
+        (os.path.normpath("/A/folder2"), [], []),
     ]
     assert list(fs.fs_walk("./A")) == [
         ("A", ["folder1", "folder2"], ["file1", "file2"]),
-        ("A/folder1", [], []),
-        ("A/folder2", [], []),
+        (os.path.normpath("A/folder1"), [], []),
+        (os.path.normpath("A/folder2"), [], []),
     ]
     assert list(fs.fs_walk("A")) == [
         ("A", ["folder1", "folder2"], ["file1", "file2"]),
-        ("A/folder1", [], []),
-        ("A/folder2", [], []),
+        (os.path.normpath("A/folder1"), [], []),
+        (os.path.normpath("A/folder2"), [], []),
     ]
 
 
@@ -726,10 +728,10 @@ def test_fs_walk_with_nested_subdirs(filesystem):
     os.symlink("/A/folder1", "/A/folder2/link")
     assert list(fs.fs_walk("A")) == [
         ("A", ["folder1", "folder2"], []),
-        ("A/folder1", ["sub1", "sub2"], []),
-        ("A/folder1/sub1", [], ["file1"]),
-        ("A/folder1/sub2", [], []),
-        ("A/folder2", [], ["link"]),
+        (os.path.normpath("A/folder1"), ["sub1", "sub2"], []),
+        (os.path.normpath("A/folder1/sub1"), [], ["file1"]),
+        (os.path.normpath("A/folder1/sub2"), [], []),
+        (os.path.normpath("A/folder2"), [], ["link"]),
     ]
 
 
@@ -752,13 +754,13 @@ def test_fs_walk_with_nested_subdirs_symlink(filesystem):
     os.symlink("/A/folder1", "/A/folder2/link")
     assert list(fs.fs_walk("A", followlinks=True)) == [
         ("A", ["folder1", "folder2"], []),
-        ("A/folder1", ["sub1", "sub2"], []),
-        ("A/folder1/sub1", [], ["file1"]),
-        ("A/folder1/sub2", [], []),
-        ("A/folder2", ["link"], []),
-        ("A/folder2/link", ["sub1", "sub2"], []),
-        ("A/folder2/link/sub1", [], ["file1"]),
-        ("A/folder2/link/sub2", [], []),
+        (os.path.normpath("A/folder1"), ["sub1", "sub2"], []),
+        (os.path.normpath("A/folder1/sub1"), [], ["file1"]),
+        (os.path.normpath("A/folder1/sub2"), [], []),
+        (os.path.normpath("A/folder2"), ["link"], []),
+        (os.path.normpath("A/folder2/link"), ["sub1", "sub2"], []),
+        (os.path.normpath("A/folder2/link/sub1"), [], ["file1"]),
+        (os.path.normpath("A/folder2/link/sub2"), [], []),
     ]
 
 
@@ -780,8 +782,13 @@ def test_fs_scan(filesystem):
     with open("A/folder1/sub1/file1", "w") as f:
         f.write("")
     os.symlink("/A/folder1", "/A/folder2/link")
-    assert list(fs.fs_scan("A")) == ["A/folder1/sub1/file1", "A/folder2/link"]
-    assert list(fs.fs_scan("A", followlinks=True)) == [
+    assert [path.replace(os.sep, "/") for path in fs.fs_scan("A")] == [
+        "A/folder1/sub1/file1",
+        "A/folder2/link",
+    ]
+    assert [
+        path.replace(os.sep, "/") for path in fs.fs_scan("A", followlinks=True)
+    ] == [
         "A/folder1/sub1/file1",
         "A/folder2/link/sub1/file1",
     ]
@@ -813,13 +820,17 @@ def test_fs_scan_stat(filesystem, mocker):
         f.write("file1")
     os.symlink("/A/folder1", "/A/folder2/link")
     assert list(fs.fs_scan_stat("A")) == [
-        ("file1", "A/folder1/sub1/file1", make_stat(size=5)),
-        ("link", "A/folder2/link", make_stat(size=10, islnk=True)),  # symlink size
+        ("file1", os.path.normpath("A/folder1/sub1/file1"), make_stat(size=5)),
+        (
+            "link",
+            os.path.normpath("A/folder2/link"),
+            make_stat(size=os.lstat("A/folder2/link").st_size, islnk=True),
+        ),
     ]
 
     assert list(fs.fs_scan_stat("A", followlinks=True)) == [
-        ("file1", "A/folder1/sub1/file1", make_stat(size=5)),
-        ("file1", "A/folder2/link/sub1/file1", make_stat(size=5)),
+        ("file1", os.path.normpath("A/folder1/sub1/file1"), make_stat(size=5)),
+        ("file1", os.path.normpath("A/folder2/link/sub1/file1"), make_stat(size=5)),
     ]
 
     assert list(fs.fs_scan_stat("A/folder1/sub1/file1")) == [
@@ -906,8 +917,8 @@ def test_fs_glob_returns_lexicographical_result(create_glob_fake_dirtree):
         "A/a/b/c/1.json",
         "A/a/b/c/2.json",
     ]
-    assert sorted(res) == expected
-    assert sorted(res_iglob) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res_iglob) == expected
 
     with pytest.raises(FileNotFoundError):
         list(fs.fs_glob("B", missing_ok=False))
@@ -932,25 +943,25 @@ def test_fs_glob_with_symbol_link(create_glob_fake_dirtree):
     # treat symbol link as file
     res = list(fs.fs_glob("A/b/*"))
     expected = ["A/b/b", "A/b/file"]
-    assert sorted(res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
 
 
 def test_fs_glob_with_double_star(create_glob_fake_dirtree):
     res = list(fs.fs_glob("A/b/**", recursive=False))
     expected = ["A/b/b", "A/b/file"]
-    assert sorted(res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
 
     res = list(fs.fs_glob("A/b/**", recursive=True))
     expected = ["A/b/", "A/b/b", "A/b/file"]
-    assert sorted(res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
 
     res = list(fs.fs_glob("A/b/file/**", recursive=True))
     expected = ["A/b/file/"]  # 奇怪!
-    assert sorted(res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
 
     res = list(fs.fs_glob("A/b/b/**", recursive=True))
     expected = ["A/b/b/"]  # 奇怪!
-    assert sorted(res) == expected
+    assert sorted(path.replace(os.sep, "/") for path in res) == expected
 
 
 def test_fs_glob_with_not_exists_directory(filesystem):
@@ -987,7 +998,7 @@ def test_fs_glob_stat(create_glob_fake_dirtree):
     expected_isdirs = [True, False, False, True, True]
     res = sorted(res)
     assert [r[0] for r in res] == base_names
-    assert [r[1] for r in res] == expected_names
+    assert [r[1].replace(os.sep, "/") for r in res] == expected_names
     assert [r[2].size for r in res] == expected_sizes
     assert [r[2].isdir for r in res] == expected_isdirs
 
@@ -1259,7 +1270,7 @@ def test_fs_expanduser(mocker):
 
 
 def test_fs_getmd5(filesystem):
-    path = "/tmp/md5.txt"
+    path = "md5.txt"
     with open(path, "wb") as f:
         f.write(b"00000")
     assert fs.fs_getmd5(path) == "dcddb75469b4b4875094e14561e573d8"
@@ -1271,15 +1282,15 @@ def test_fs_getmd5(filesystem):
 
 
 def test_fs_symlink(filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     fs.fs_symlink(src_path, dst_path)
     assert os.readlink(dst_path) == src_path
 
 
 def test_fs_readlink(filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     os.symlink(src_path, dst_path)
     assert fs.fs_readlink(dst_path) == src_path
 
@@ -1290,9 +1301,9 @@ def test_fs_resolve(filesystem):
         pass
     os.chdir("/test/a")
     os.symlink("/test/a/file", "/test/a/file.lnk")
-    assert fs.fs_resolve("file") == "/test/a/file"
-    assert fs.fs_resolve("/test/a/../a/file") == "/test/a/file"
-    assert fs.fs_resolve("file.lnk") == "/test/a/file"
+    assert fs.fs_resolve("file") == os.path.abspath("/test/a/file")
+    assert fs.fs_resolve("/test/a/../a/file") == os.path.abspath("/test/a/file")
+    assert fs.fs_resolve("file.lnk") == os.path.abspath("/test/a/file")
 
 
 def test_fs_atomic(filesystem):

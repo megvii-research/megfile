@@ -1,5 +1,6 @@
 import io
 import os
+import posixpath
 import shutil
 from datetime import datetime
 from typing import Dict, Iterator, List
@@ -51,18 +52,18 @@ class FakeWebdavClient:
 
     def list(self, path: str, get_info: bool = False) -> List:
         """List directory contents"""
-        path = self._relative_path(path)
+        local_path = self._relative_path(path)
 
         if not get_info:
-            return os.listdir(path)
+            return os.listdir(local_path)
 
         items = []
-        for name in os.listdir(path):
-            item_path = os.path.join(path, name)
+        for name in os.listdir(local_path):
+            item_path = os.path.join(local_path, name)
             stat = os.stat(item_path)
             items.append(
                 {
-                    "path": item_path,
+                    "path": posixpath.join(path, name),
                     "size": stat.st_size,
                     "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
                     "isdir": os.path.isdir(item_path),

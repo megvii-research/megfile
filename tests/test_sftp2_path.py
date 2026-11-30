@@ -188,40 +188,14 @@ def test_get_ssh2_session(mocker):
     assert session_instance.userauth_password.called
 
 
-def test_sftp2_file_operations(sftp2_mocker):
-    from megfile.sftp2_path import Sftp2RawFile
-
-    # Test basic file operations without actual network calls
-    # These tests verify the class structure is correct
-
-    # Create a temporary file for testing
-    with open("/tmp/test_file", "w") as f:
-        f.write("test content")
-
-    # Test file wrapper functionality (using local file for testing)
-    fake_handle = open("/tmp/test_file", "rb")
-
-    class MockHandle:
-        def read(self, size):
-            data = fake_handle.read(size)
-            # SSH2-python format: (bytes_read, data)
-            return len(data), data
-
-        def write(self, data):
-            return len(data)
-
-        def close(self):
-            fake_handle.close()
-
-    file_wrapper = Sftp2RawFile(MockHandle(), "/tmp/test_file", "r")
-    assert hasattr(file_wrapper, "read")
-    assert hasattr(file_wrapper, "write")
-    assert hasattr(file_wrapper, "close")
-
-    # Test context manager
-    with file_wrapper:
-        data = file_wrapper.read(4)
-        assert len(data) >= 0
+def test_sftp2_file_operations(sftp2_mocker: FakeSFTP2Client) -> None:
+    """Read and write through the raw wrapper and close the underlying handle."""
+    with Sftp2RawFile(sftp2_mocker.open("test_file", "wb"), "test_file", "w") as writer:
+        assert writer.write(b"test content") == 12
+    assert writer.closed
+    with Sftp2RawFile(sftp2_mocker.open("test_file", "rb"), "test_file") as reader:
+        assert reader.read(4) == b"test"
+    assert reader.closed
 
 
 def test_path_properties(sftp2_mocker):

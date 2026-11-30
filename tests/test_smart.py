@@ -380,10 +380,13 @@ def test_smart_sync(mocker):
     smart.smart_sync("folder", "dst", followlinks=True)
     assert smart_copy.call_count == 2
     smart_copy.assert_any_call(
-        "folder/fileA", "dst/fileA", callback=None, followlinks=True
+        "folder/fileA", os.path.normpath("dst/fileA"), callback=None, followlinks=True
     )
     smart_copy.assert_any_call(
-        "folder/folderA/fileB", "dst/folderA/fileB", callback=None, followlinks=True
+        "folder/folderA/fileB",
+        os.path.normpath("dst/folderA/fileB"),
+        callback=None,
+        followlinks=True,
     )
     smart_copy.reset_mock()
 
@@ -397,8 +400,12 @@ def test_smart_sync(mocker):
     smart.smart_sync("a", "dst", followlinks=True)
     assert smart_copy.call_count == 3
     smart_copy.assert_any_call("a", "dst", callback=None, followlinks=True)
-    smart_copy.assert_any_call("a/b/c", "dst/b/c", callback=None, followlinks=True)
-    smart_copy.assert_any_call("a/d", "dst/d", callback=None, followlinks=True)
+    smart_copy.assert_any_call(
+        "a/b/c", os.path.normpath("dst/b/c"), callback=None, followlinks=True
+    )
+    smart_copy.assert_any_call(
+        "a/d", os.path.normpath("dst/d"), callback=None, followlinks=True
+    )
 
     with pytest.raises(FileNotFoundError):
         smart.smart_sync("not_exists", "dst")
@@ -413,7 +420,7 @@ def test_smart_sync_with_progress(mocker, fs):
         f.write("123")
 
     def callback(path, length):
-        assert path == "/test/a"
+        assert path == os.path.normpath("/test/a")
         assert length == 3
 
     smart.smart_sync_with_progress("/test", "/test1", callback=callback)
@@ -648,13 +655,14 @@ def test_smart_path_join(funcA):
 
 
 def test_smart_path_join_result():
+    expected = os.path.join("path", "to", "file")
     assert smart.smart_path_join("path") == "path"
-    assert smart.smart_path_join("path", "to/file") == "path/to/file"
-    assert smart.smart_path_join("path", "to//file") == "path/to/file"
-    assert smart.smart_path_join("path", "to", "file") == "path/to/file"
-    assert smart.smart_path_join("path", "to/", "file") == "path/to/file"
-    assert smart.smart_path_join("path", "to", "/file") == "/file"
-    assert smart.smart_path_join("path", "to", "file/") == "path/to/file"
+    assert smart.smart_path_join("path", "to/file") == expected
+    assert smart.smart_path_join("path", "to//file") == expected
+    assert smart.smart_path_join("path", "to", "file") == expected
+    assert smart.smart_path_join("path", "to/", "file") == expected
+    assert smart.smart_path_join("path", "to", "/file") == os.path.normpath("/file")
+    assert smart.smart_path_join("path", "to", "file/") == expected
     assert smart.smart_path_join("s3://") == "s3://"
     assert smart.smart_path_join("s3://", "bucket/key") == "s3://bucket/key"
     assert smart.smart_path_join("s3://", "bucket//key") == "s3://bucket//key"
@@ -735,13 +743,10 @@ def test_smart_glob(s3_empty_client, fs):
     with open("A/b/file.json", "w") as f:
         f.write("file")
 
-    assert smart.smart_glob("A/*") == ["A/1.json", "A/a", "A/b"]
-    assert list(smart.smart_iglob("A/*")) == ["A/1.json", "A/a", "A/b"]
-    assert [file_entry.path for file_entry in smart.smart_glob_stat("A/*")] == [
-        "A/1.json",
-        "A/a",
-        "A/b",
-    ]
+    expected = [os.path.join("A", name) for name in ("1.json", "a", "b")]
+    assert smart.smart_glob("A/*") == expected
+    assert list(smart.smart_iglob("A/*")) == expected
+    assert [entry.path for entry in smart.smart_glob_stat("A/*")] == expected
 
     for path in smart.smart_glob("A/*"):
         assert isinstance(path, str)
@@ -1018,8 +1023,8 @@ def test_smart_cache(mocker, s3_empty_client):
 
 
 def test_smart_symlink(mocker, s3_empty_client, filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     smart.smart_symlink(src_path, dst_path)
 
     res = os.readlink(dst_path)
@@ -1039,8 +1044,8 @@ def test_smart_symlink(mocker, s3_empty_client, filesystem):
 
 
 def test_smart_readlink(filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     os.symlink(src_path, dst_path)
 
     res = smart.smart_readlink(dst_path)

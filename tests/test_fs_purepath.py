@@ -18,11 +18,11 @@ def test_repr():
 
 
 def test_fspath():
-    assert fspath(FSPath("file://bucket/key")) == "bucket/key"
+    assert fspath(FSPath("file://bucket/key")) == os.path.normpath("bucket/key")
 
-    assert fspath(FSPath("bucket/key")) == "bucket/key"
-    assert fspath(FSPath("/foo.bar")) == "/foo.bar"
-    assert fspath(FSPath("///foo.bar")) == "/foo.bar"
+    assert fspath(FSPath("bucket/key")) == os.path.normpath("bucket/key")
+    assert fspath(FSPath("/foo.bar")) == os.path.normpath("/foo.bar")
+    assert fspath(FSPath("///foo.bar")) == os.path.normpath("///foo.bar")
 
 
 def test_join_strs():
@@ -84,7 +84,7 @@ def test_parts():
     assert FSPath("../bar").parts == ("..", "bar")
     assert FSPath("foo", "../bar").parts == ("foo", "..", "bar")
     assert FSPath("foo/bar").parts == ("foo", "bar")
-    assert FSPath("/", "foo", "bar").parts == ("/", "foo", "bar")
+    assert FSPath("/", "foo", "bar").parts == (os.sep, "foo", "bar")
 
 
 def test_drive():
@@ -101,7 +101,7 @@ def test_drive():
 def test_root():
     assert FSPath("file://foo/bar").root == ""
 
-    assert FSPath("/foo/bar").root == "/"
+    assert FSPath("/foo/bar").root == os.sep
     assert FSPath("foo//bar").root == ""
     assert FSPath("foo/./bar").root == ""
     assert FSPath("foo/../bar").root == ""
@@ -115,7 +115,7 @@ def test_anchor():
     assert FSPath("foo/./bar").anchor == ""
     assert FSPath("foo/../bar").anchor == ""
     assert FSPath("../bar").anchor == ""
-    assert FSPath("/bar").anchor == "/"
+    assert FSPath("/bar").anchor == os.sep
 
 
 def test_parents():

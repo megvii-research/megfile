@@ -57,11 +57,11 @@ def test_repr(oss_alias):
 
 
 def test_fspath(oss_alias):
-    assert fspath(SmartPath("file://bucket/key")) == "bucket/key"
+    assert fspath(SmartPath("file://bucket/key")) == os.path.normpath("bucket/key")
 
-    assert fspath(SmartPath("bucket/key")) == "bucket/key"
-    assert fspath(SmartPath("/foo.bar")) == "/foo.bar"
-    assert fspath(SmartPath("///foo.bar")) == "/foo.bar"
+    assert fspath(SmartPath("bucket/key")) == os.path.normpath("bucket/key")
+    assert fspath(SmartPath("/foo.bar")) == os.path.normpath("/foo.bar")
+    assert fspath(SmartPath("///foo.bar")) == os.path.normpath("///foo.bar")
 
     assert fspath(SmartPath("s3://bucket/key")) == "s3://bucket/key"
     assert fspath(SmartPath("s3://foo.bar")) == "s3://foo.bar"
@@ -198,7 +198,7 @@ def test_parts():
     assert SmartPath("../bar").parts == ("..", "bar")
     assert SmartPath("foo", "../bar").parts == ("foo", "..", "bar")
     assert SmartPath("foo/bar").parts == ("foo", "bar")
-    assert SmartPath("/", "foo", "bar").parts == ("/", "foo", "bar")
+    assert SmartPath("/", "foo", "bar").parts == (os.sep, "foo", "bar")
 
 
 def test_drive():
@@ -216,7 +216,7 @@ def test_drive():
 
 def test_root(oss_alias):
     assert SmartPath("foo/bar").root == ""
-    assert SmartPath("/foo/bar").root == "/"
+    assert SmartPath("/foo/bar").root == os.sep
     assert SmartPath("foo//bar").root == ""
     assert SmartPath("foo/./bar").root == ""
     assert SmartPath("foo/../bar").root == ""
@@ -229,7 +229,7 @@ def test_root(oss_alias):
 
 def test_anchor(oss_alias):
     assert SmartPath("foo/bar").anchor == ""
-    assert SmartPath("/foo/bar").anchor == "/"
+    assert SmartPath("/foo/bar").anchor == os.sep
     assert SmartPath("foo//bar").anchor == ""
     assert SmartPath("foo/./bar").anchor == ""
     assert SmartPath("foo/../bar").anchor == ""
@@ -537,7 +537,7 @@ def test_cwd(fs, oss_alias):
     os.makedirs("/test")
     os.chdir("/test")
     path = SmartPath("/")
-    assert path.cwd() == SmartPath("/test")
+    assert path.cwd() == SmartPath(os.getcwd())
 
     path = SmartPath("s3://bucketA/test")
     assert path.cwd() == path
@@ -578,14 +578,15 @@ def test_stat(fs, mocker):
     with open("/folderA/fileA", "wb") as fileA:
         fileA.write(b"fileA")
     os.symlink("/folderA/fileA", "/folderA/fileA.lnk")
-    assert SmartPath("/").stat() == make_stat(size=19, isdir=True)
-    assert SmartPath(".").stat() == make_stat(size=19, isdir=True)
+    link_size = os.lstat("/folderA/fileA.lnk").st_size
+    assert SmartPath("/").stat() == make_stat(size=5 + link_size, isdir=True)
+    assert SmartPath(".").stat() == make_stat(size=5 + link_size, isdir=True)
     assert SmartPath("/folderA/fileA").stat() == make_stat(size=5, isdir=False)
     assert SmartPath("/folderA/fileA.lnk").stat() == make_stat(
         size=5, isdir=False, islnk=False
     )
     assert SmartPath("/folderA/fileA.lnk").lstat() == make_stat(
-        size=14, isdir=False, islnk=True
+        size=link_size, isdir=False, islnk=True
     )
 
 
@@ -616,16 +617,15 @@ def test_exists(s3_empty_client, fs):
     assert path.exists()
 
 
-def test_expanduser(fs):
-    home = os.environ["HOME"]
-    os.environ["HOME"] = "/home/test"
+def test_expanduser(fs, monkeypatch):
+    home = os.path.abspath("/home/test")
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", home)
 
     with pytest.raises(NotImplementedError):
         SmartPath("s3://bucketA/test").expanduser()
 
     path = SmartPath("~/file")
-    assert path.expanduser() == SmartPath("/home/test/file")
-    os.environ["HOME"] = home
+    assert os.path.normpath(path.expanduser()) == os.path.join(home, "file")
 
 
 def test_glob(s3_empty_client, fs, oss_alias):
@@ -939,10 +939,14 @@ def test_owner(fs, mocker):
     class Fake:
         pw_name = "test_owner"
 
-    mocker.patch("pwd.getpwuid", return_value=Fake)
     path = SmartPath("/test")
     path.touch()
-    assert path.owner() == "test_owner"
+    if os.name == "nt":
+        with pytest.raises(NotImplementedError):
+            path.owner()
+    else:
+        mocker.patch("pwd.getpwuid", return_value=Fake)
+        assert path.owner() == "test_owner"
 
     with pytest.raises(NotImplementedError):
         SmartPath("http://bucket/A").owner()
@@ -1055,7 +1059,7 @@ def test_absolute(s3_empty_client, fs, oss_alias):
     os.makedirs("/test/a")
     SmartPath("/test/a/file").touch()
     os.chdir("/test/a")
-    assert SmartPath("file").absolute() == "/test/a/file"
+    assert SmartPath("file").absolute() == os.path.abspath("/test/a/file")
 
     path = SmartPath("s3://bucket/A/1")
     assert path.absolute() == path
@@ -1075,17 +1079,17 @@ def test_resolve(fs, oss_alias):
     SmartPath("/test/a/file").touch()
     os.chdir("/test/a")
     os.symlink("/test/a/file", "/test/a/file.lnk")
-    assert SmartPath("file").resolve() == "/test/a/file"
-    assert SmartPath("/test/a/../a/file").resolve() == "/test/a/file"
-    assert SmartPath("file.lnk").resolve() == "/test/a/file"
+    assert SmartPath("file").resolve() == os.path.abspath("/test/a/file")
+    assert SmartPath("/test/a/../a/file").resolve() == os.path.abspath("/test/a/file")
+    assert SmartPath("file.lnk").resolve() == os.path.abspath("/test/a/file")
 
 
 def test_abspath(fs, oss_alias):
     os.makedirs("/test/a")
     SmartPath("/test/a/file").touch()
     os.chdir("/test/a")
-    assert SmartPath("file").abspath() == "/test/a/file"
-    assert SmartPath("/test/a/file").abspath() == "/test/a/file"
+    assert SmartPath("file").abspath() == os.path.abspath("/test/a/file")
+    assert SmartPath("/test/a/file").abspath() == os.path.abspath("/test/a/file")
 
 
 def test_realpath(fs, oss_alias):
@@ -1093,9 +1097,9 @@ def test_realpath(fs, oss_alias):
     SmartPath("/test/a/file").touch()
     os.chdir("/test/a")
     os.symlink("/test/a/file", "/test/a/file.lnk")
-    assert SmartPath("file").realpath() == "/test/a/file"
-    assert SmartPath("/test/a/../a/file").realpath() == "/test/a/file"
-    assert SmartPath("file.lnk").realpath() == "/test/a/file"
+    assert SmartPath("file").realpath() == os.path.abspath("/test/a/file")
+    assert SmartPath("/test/a/../a/file").realpath() == os.path.abspath("/test/a/file")
+    assert SmartPath("file.lnk").realpath() == os.path.abspath("/test/a/file")
 
 
 def test_as_posix(oss_alias):

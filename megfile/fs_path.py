@@ -24,7 +24,7 @@ from megfile.interfaces import (
 from megfile.lib.compare import is_same_file
 from megfile.lib.compat import fspath
 from megfile.lib.compat.local_uri import file_uri, local_path
-from megfile.lib.fnmatch import _compile_pattern
+from megfile.lib.fnmatch import _compile_pattern, _normalize_path
 from megfile.lib.glob import iglob
 from megfile.lib.joinpath import path_join
 from megfile.lib.url import get_url_scheme
@@ -1044,10 +1044,10 @@ class FSPath(URIPath):
         :returns: Whether the path matches the pattern.
         """
         self._check_int_path()
-        match = _compile_pattern(os.path.normcase(pattern).replace(os.sep, "/"))
+        match = _compile_pattern(_normalize_path(pattern))
         path = pathlib.PurePath(os.path.normcase(self.path_without_protocol))
         native = path.as_posix()
-        uri = os.path.normcase(self.as_uri()).replace(os.sep, "/")
+        uri = _normalize_path(self.as_uri())
         if match(native) or match(uri):
             return True
         # A rooted Windows pattern can omit the drive or UNC share.

@@ -69,17 +69,19 @@ def test_rename(fs):
         assert f.read() == "test1"
 
 
-def test_copy_symlink(fs: FakeFilesystem) -> None:
+def test_copy_symlink(tmp_path: Path) -> None:
     """Create parent directories for a dangling link when copying the link itself."""
-    os.symlink("test", "symlink")
-    assert FSPath("symlink").is_symlink() is True
+    source = FSPath(tmp_path / "symlink")
+    os.symlink("test", source)
+    assert source.is_symlink()
 
+    parent = tmp_path / "nested"
     with pytest.raises(FileNotFoundError):
-        FSPath("symlink").copy("nested/test2", followlinks=True)
-    assert not os.path.exists("nested")
+        source.copy(parent / "test2", followlinks=True)
+    assert not parent.exists()
 
-    FSPath("symlink").copy("nested/test1", followlinks=False)
-    assert os.readlink("nested/test1") == "test"
+    source.copy(parent / "test1", followlinks=False)
+    assert os.readlink(parent / "test1") == "test"
 
 
 @pytest.mark.parametrize("use_uri", [False, True], ids=["native", "file-uri"])

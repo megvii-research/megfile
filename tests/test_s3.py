@@ -2935,7 +2935,7 @@ def test_s3_pipe_open_raises_exceptions(s3_empty_client):
 def test_s3_cached_open(mocker, s3_empty_client, fs):
     content = b"test data for s3_cached_open"
     s3_empty_client.create_bucket(Bucket="bucket")
-    cache_path = "/tmp/tempfile"
+    cache_path = "tempfile"
 
     with s3.s3_cached_open("s3://bucket/key", "wb", cache_path=cache_path) as writer:
         assert writer.name == "s3://bucket/key"
@@ -2974,7 +2974,7 @@ def test_s3_cached_open(mocker, s3_empty_client, fs):
 
 
 def test_s3_cached_open_raises_exceptions(mocker, s3_empty_client, fs):
-    cache_path = "/tmp/tempfile"
+    cache_path = "tempfile"
 
     with pytest.raises(IsADirectoryError) as error:
         s3.s3_cached_open("s3://bucket", "wb", cache_path=cache_path)

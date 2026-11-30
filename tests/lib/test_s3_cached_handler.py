@@ -15,8 +15,8 @@ from tests.test_s3 import s3_empty_client  # noqa: F401
 BUCKET = "bucket"
 KEY = "key"
 CONTENT = b"block0\n block1\n block2"
-CACHE_PATH = "/tmp/tempfile"
-LOCAL_PATH = "/tmp/localfile"
+CACHE_PATH = "tempfile"
+LOCAL_PATH = "localfile"
 
 
 @pytest.fixture
