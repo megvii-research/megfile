@@ -142,18 +142,27 @@ def test_shadow_copy_pickle_file(fs):
         assert isinstance(shadow_copy(f), io.BufferedRandom)
 
 
-def test_pipe_abilities():
+def test_pipe_abilities() -> None:
+    """Both ends of a native pipe are sequential streams."""
     r, w = os.pipe()
-    r = os.fdopen(r, "rb")
-    w = os.fdopen(w, "wb")
+    with os.fdopen(r, "rb") as reader, os.fdopen(w, "wb") as writer:
+        assert is_readable(reader)
+        assert not is_writable(reader)
+        assert not is_seekable(reader)
 
-    assert is_readable(r)
-    assert not is_writable(r)
-    assert not is_seekable(r)
+        assert not is_readable(writer)
+        assert is_writable(writer)
+        assert not is_seekable(writer)
 
-    assert not is_readable(w)
-    assert is_writable(w)
-    assert not is_seekable(w)
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows pipe seekability")
+def test_pipe_reported_as_seekable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recognize a native pipe even when its stream reports seekable."""
+    r, w = os.pipe()
+    with os.fdopen(r, "r") as reader, os.fdopen(w, "wb") as writer:
+        for stream in (reader, writer):
+            monkeypatch.setattr(stream, "seekable", lambda: True)
+            assert not is_seekable(stream)
 
 
 def test_s3_abilities(client):

@@ -1,6 +1,7 @@
 import os
 import tempfile
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from mock import patch
@@ -151,12 +152,12 @@ def test_fs_realpath__fs_islink(filesystem):
     assert fs.fs_realpath("/test/dir/link.txt") == os.path.abspath("/test/dir/1.txt")
 
 
-def test_fs_relpath(filesystem):
-    os.makedirs("/test/dir")
-    with open("/test/dir/1.txt", "w") as f:
-        f.write("test")
-    os.chdir("/test/dir")
-    assert fs.fs_relpath("/test/dir/1.txt") == "1.txt"
+def test_fs_relpath(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve an absolute filename relative to the current directory."""
+    target = tmp_path / "1.txt"
+    target.write_text("test")
+    monkeypatch.chdir(tmp_path)
+    assert fs.fs_relpath(str(target)) == "1.txt"
 
 
 def test_fs_getmtime(filesystem):

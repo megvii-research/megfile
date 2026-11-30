@@ -411,19 +411,23 @@ def test_smart_sync(mocker):
         smart.smart_sync("not_exists", "dst")
 
 
-def test_smart_sync_with_progress(mocker, fs):
+def test_smart_sync_with_progress(tmp_path: Path) -> None:
+    """Report the source filename and byte count during a local sync."""
+    source = tmp_path / "test"
+    destination = tmp_path / "test1"
     with pytest.raises(FileNotFoundError):
-        smart.smart_sync_with_progress("not_exists", "dst")
+        smart.smart_sync_with_progress(tmp_path / "not_exists", destination)
 
-    os.makedirs("/test")
-    with open("/test/a", "w") as f:
-        f.write("123")
+    source.mkdir()
+    (source / "a").write_bytes(b"123")
 
-    def callback(path, length):
-        assert path == os.path.normpath("/test/a")
-        assert length == 3
+    updates = []
 
-    smart.smart_sync_with_progress("/test", "/test1", callback=callback)
+    def callback(path: str, length: int) -> None:
+        updates.append((path, length))
+
+    smart.smart_sync_with_progress(source, destination, callback=callback)
+    assert updates == [(str(source / "a"), 3)]
 
 
 def test_smart_sync_overwrite(fs):
@@ -446,29 +450,32 @@ def test_smart_sync_overwrite(fs):
         assert f.read() == "test"
 
 
-def test_smart_sync_file(s3_empty_client, fs):
-    smart.smart_makedirs("/A")
-    smart.smart_touch("/A/file")
+def test_smart_sync_file(s3_empty_client: Any, tmp_path: Path) -> None:
+    """Sync a local file and its containing directory to S3."""
+    source = tmp_path / "A"
+    file = source / "file"
+    smart.smart_makedirs(source)
+    smart.smart_touch(file)
 
-    smart.smart_sync("/A/file", "s3://bucket/A/file")
+    smart.smart_sync(file, "s3://bucket/A/file")
     assert smart.smart_exists("s3://bucket/A/file") is True
 
     with patch("megfile.smart.smart_copy") as smart_copy:
-        file_stat = os.stat("/A/file")
-        os.utime("/A/file", (file_stat.st_atime, file_stat.st_mtime - 1))
-        smart.smart_sync("/A", "s3://bucket/A")
+        file_stat = file.stat()
+        os.utime(file, (file_stat.st_atime, file_stat.st_mtime - 1))
+        smart.smart_sync(source, "s3://bucket/A")
         assert smart_copy.call_count == 0
 
     with patch("megfile.smart.smart_copy") as smart_copy:
-        file_stat = os.stat("/A/file")
-        os.utime("/A/file", (file_stat.st_atime, file_stat.st_mtime - 1))
-        smart.smart_sync("/A", "s3://bucket/A", force=True)
+        file_stat = file.stat()
+        os.utime(file, (file_stat.st_atime, file_stat.st_mtime - 1))
+        smart.smart_sync(source, "s3://bucket/A", force=True)
         assert smart_copy.call_count == 1
 
     patch_dict = {}
 
     with patch("megfile.smart._copy_funcs", patch_dict) as _:
-        smart.smart_sync("/A", "s3://bucket/B")
+        smart.smart_sync(source, "s3://bucket/B")
         assert smart.smart_exists("s3://bucket/B/file") is True
 
 

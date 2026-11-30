@@ -1045,7 +1045,7 @@ class FSPath(URIPath):
         """
         self._check_int_path()
         match = _compile_pattern(_normalize_path(pattern))
-        path = pathlib.PurePath(os.path.normcase(self.path_without_protocol))
+        path = pathlib.PurePath(os.path.normcase(fspath(self.path_without_protocol)))
         native = path.as_posix()
         uri = _normalize_path(self.as_uri())
         if match(native) or match(uri):

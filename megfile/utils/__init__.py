@@ -2,6 +2,7 @@ import hashlib
 import inspect
 import math
 import os
+import stat
 import tempfile
 import uuid
 from copy import copy
@@ -12,8 +13,10 @@ from io import (
     BufferedReader,
     BufferedWriter,
     BytesIO,
+    FileIO,
     StringIO,
     TextIOBase,
+    TextIOWrapper,
 )
 from threading import RLock
 from typing import IO, Callable, List, Optional
@@ -60,10 +63,23 @@ def get_content_size(fileobj: IO, *, intrusive: bool = False) -> int:
 
 
 def is_seekable(fileobj: IO) -> bool:
-    """Test if File-Like Object is seekable"""
+    """Test whether a stream supports seeking.
+
+    :param fileobj: File-like object to inspect.
+    :returns: Whether the stream can change its position.
+    """
     if hasattr(fileobj, "seekable"):
         try:
-            return fileobj.seekable()
+            if not fileobj.seekable():
+                return False
+            if os.name == "nt":
+                # Windows file streams can report that an anonymous pipe is seekable.
+                raw = fileobj.buffer if isinstance(fileobj, TextIOWrapper) else fileobj
+                if isinstance(raw, (BufferedReader, BufferedWriter, BufferedRandom)):
+                    raw = raw.raw
+                if isinstance(raw, FileIO):
+                    return not stat.S_ISFIFO(os.fstat(raw.fileno()).st_mode)
+            return True
         except Exception:
             return False
     return hasattr(fileobj, "seek")
