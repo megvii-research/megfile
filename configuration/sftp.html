@@ -104,7 +104,7 @@
 <li><p><code class="docutils literal notranslate"><span class="pre">SFTP_USERNAME</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">SFTP_PASSWORD</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">SFTP_PRIVATE_KEY_PATH</span></code>: ssh private key path</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">SFTP_PRIVATE_KEY_TYPE</span></code>: algorithm of ssh key</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">SFTP_PRIVATE_KEY_TYPE</span></code>: private key type, one of <code class="docutils literal notranslate"><span class="pre">RSA</span></code> (default), <code class="docutils literal notranslate"><span class="pre">ECDSA</span></code>, or <code class="docutils literal notranslate"><span class="pre">ED25519</span></code> (case-insensitive). Replace DSA keys before upgrading to megfile 5.1.0. RSA keys require server support for RSA/SHA-2 signatures.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">SFTP_PRIVATE_KEY_PASSWORD</span></code>: if don’t have passwd, not set this environment</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">SFTP_MAX_UNAUTH_CONN</span></code>: this enviroment is about sftp server’s MaxStartups configuration, for connect to sftp server concurrently.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">MEGFILE_SFTP_MAX_RETRY_TIMES</span></code>: sftp request max retry times when catch error which may fix by retry, default is <code class="docutils literal notranslate"><span class="pre">10</span></code></p></li>

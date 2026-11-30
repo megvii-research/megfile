@@ -140,25 +140,36 @@
     <span class="p">)</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">get_private_key</span><span class="p">():</span>
-    <span class="n">key_with_types</span> <span class="o">=</span> <span class="p">{</span>
-        <span class="s2">"DSA"</span><span class="p">:</span> <span class="n">paramiko</span><span class="o">.</span><span class="n">DSSKey</span><span class="p">,</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_private_key</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">paramiko</span><span class="o">.</span><span class="n">PKey</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Load the private key configured for SFTP authentication.</span>
+
+<span class="sd">    :returns: The private key, or None if no private key path is configured.</span>
+<span class="sd">    :raises FileNotFoundError: If the configured key file does not exist.</span>
+<span class="sd">    :raises ValueError: If the configured key type is unsupported.</span>
+<span class="sd">    """</span>
+    <span class="n">private_key_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_PATH</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">private_key_path</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">private_key_path</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span>
+            <span class="s2">"Private key file not exist, "</span>
+            <span class="sa">f</span><span class="s2">"path:</span><span class="si">{</span><span class="n">private_key_path</span><span class="si">}</span><span class="s2">, env:'</span><span class="si">{</span><span class="n">SFTP_PRIVATE_KEY_PATH</span><span class="si">}</span><span class="s2">'"</span>
+        <span class="p">)</span>
+
+    <span class="n">key_types</span> <span class="o">=</span> <span class="p">{</span>
         <span class="s2">"RSA"</span><span class="p">:</span> <span class="n">paramiko</span><span class="o">.</span><span class="n">RSAKey</span><span class="p">,</span>
         <span class="s2">"ECDSA"</span><span class="p">:</span> <span class="n">paramiko</span><span class="o">.</span><span class="n">ECDSAKey</span><span class="p">,</span>
         <span class="s2">"ED25519"</span><span class="p">:</span> <span class="n">paramiko</span><span class="o">.</span><span class="n">Ed25519Key</span><span class="p">,</span>
     <span class="p">}</span>
     <span class="n">key_type</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_TYPE</span><span class="p">,</span> <span class="s2">"RSA"</span><span class="p">)</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
-    <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_PATH</span><span class="p">):</span>
-        <span class="n">private_key_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_PATH</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">private_key_path</span><span class="p">):</span>
-            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span>
-                <span class="s2">"Private key file not exist, "</span>
-                <span class="sa">f</span><span class="s2">"path:</span><span class="si">{</span><span class="n">private_key_path</span><span class="si">}</span><span class="s2">, env:'</span><span class="si">{</span><span class="n">SFTP_PRIVATE_KEY_PATH</span><span class="si">}</span><span class="s2">'"</span>
-            <span class="p">)</span>
-        <span class="k">return</span> <span class="n">key_with_types</span><span class="p">[</span><span class="n">key_type</span><span class="p">]</span><span class="o">.</span><span class="n">from_private_key_file</span><span class="p">(</span>
-            <span class="n">private_key_path</span><span class="p">,</span> <span class="n">password</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_PASSWORD</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">key_type</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">key_types</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Unsupported </span><span class="si">{</span><span class="n">SFTP_PRIVATE_KEY_TYPE</span><span class="si">}</span><span class="s2">=</span><span class="si">{</span><span class="n">key_type</span><span class="si">!r}</span><span class="s2">. "</span>
+            <span class="sa">f</span><span class="s2">"Use a private key of one of these types: </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">key_types</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
         <span class="p">)</span>
-    <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">return</span> <span class="n">key_types</span><span class="p">[</span><span class="n">key_type</span><span class="p">]</span><span class="o">.</span><span class="n">from_private_key_file</span><span class="p">(</span>
+        <span class="n">private_key_path</span><span class="p">,</span> <span class="n">password</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">SFTP_PRIVATE_KEY_PASSWORD</span><span class="p">)</span>
+    <span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">provide_connect_info</span><span class="p">(</span>
