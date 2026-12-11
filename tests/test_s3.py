@@ -3877,3 +3877,43 @@ def test_s3_retry(error_client, mocker):
     with pytest.raises(S3FileNotFoundError):
         with raise_s3_error("s3://bucket/key"):
             error_client.head_object(Bucket="bucket", Key="key")
+
+
+def test_s3_glob_stat_list_errors_are_not_swallowed(mocker):
+    # Regression: passing the S3BucketNotFoundError *class* as suppress_error_callback
+    # made every S3 error truthy and silently returned an empty listing on 403/503/500.
+    for code in ("AccessDenied", "SlowDown", "InternalError"):
+        error = botocore.exceptions.ClientError(
+            {"Error": {"Code": code, "Message": code}}, "ListObjectsV2"
+        )
+        mocker.patch("megfile.s3_path._s3_list_objects", side_effect=error)
+        expected = S3PermissionError if code == "AccessDenied" else Exception
+        with pytest.raises(expected):
+            list(s3.s3_glob_stat("s3://bucketForGlobTest/prefix/*"))
+
+    mocker.patch(
+        "megfile.s3_path._s3_list_objects",
+        side_effect=botocore.exceptions.ClientError(
+            {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+        ),
+    )
+    assert list(s3.s3_glob_stat("s3://missingBucketForGlobTest/prefix/*")) == []
+
+
+def test_s3_walk_list_errors_are_not_swallowed(mocker):
+    for code in ("AccessDenied", "SlowDown", "InternalError"):
+        error = botocore.exceptions.ClientError(
+            {"Error": {"Code": code, "Message": code}}, "ListObjectsV2"
+        )
+        mocker.patch("megfile.s3_path._s3_list_objects", side_effect=error)
+        expected = S3PermissionError if code == "AccessDenied" else Exception
+        with pytest.raises(expected):
+            list(s3.s3_walk("s3://bucketA/folderAA"))
+
+    mocker.patch(
+        "megfile.s3_path._s3_list_objects",
+        side_effect=botocore.exceptions.ClientError(
+            {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+        ),
+    )
+    assert list(s3.s3_walk("s3://missingBucketForWalkTest/folder")) == []

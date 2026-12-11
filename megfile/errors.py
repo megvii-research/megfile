@@ -666,12 +666,25 @@ def translate_http_error(http_error: Exception, http_url: str) -> Exception:
 
 @contextmanager
 def raise_s3_error(s3_url: PathLike, suppress_error_callback=None):
+    """Translate S3 errors, optionally suppressing them.
+
+    ``suppress_error_callback`` accepts either a predicate callable
+    ``(error: Exception) -> bool`` or an exception class (suppressed via
+    ``isinstance``). Passing an exception class used to instantiate it with
+    ``error``, which is always truthy and silently swallowed every S3 error.
+    """
     try:
         yield
     except Exception as error:
         error = translate_s3_error(error, s3_url)
-        if suppress_error_callback and suppress_error_callback(error):
-            return
+        if suppress_error_callback is not None:
+            if isinstance(suppress_error_callback, type) and issubclass(
+                suppress_error_callback, BaseException
+            ):
+                if isinstance(error, suppress_error_callback):
+                    return
+            elif suppress_error_callback(error):
+                return
         raise error
 
 
