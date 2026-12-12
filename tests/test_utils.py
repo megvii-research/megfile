@@ -2,6 +2,7 @@ import io
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -31,12 +32,14 @@ def client(s3_empty_client, fs):
     return s3_empty_client
 
 
-def test_fs_abilities():
+def test_fs_abilities(tmp_path: Path) -> None:
+    """Check the capabilities and size of native file handles."""
     # TODO: pyfakefs 提供的文件句柄 readable writable 返回是错的
-    with open("/tmp/test_fs_abilities", "wb") as f:
+    path = tmp_path / "file"
+    with path.open("wb") as f:
         f.write(b"abcde")
 
-    r = open("/tmp/test_fs_abilities", "rb")
+    r = path.open("rb")
     assert is_readable(r)
     assert not is_writable(r)
     assert is_seekable(r)
@@ -50,7 +53,7 @@ def test_fs_abilities():
 
     r.close()
 
-    w = open("/tmp/test_fs_abilities", "wb")
+    w = path.open("wb")
     assert not is_readable(w)
     assert is_writable(w)
     assert is_seekable(w)
@@ -61,7 +64,8 @@ def test_fs_abilities():
     w.write(b"abcde")
     assert get_content_size(w) == 10
 
-    r = open("/tmp/test_fs_abilities", "r")
+    w.close()
+    r = path.open("r")
     assert is_readable(r)
     assert not is_writable(r)
     assert is_seekable(r)
@@ -75,7 +79,7 @@ def test_fs_abilities():
 
     r.close()
 
-    w = open("/tmp/test_fs_abilities", "w")
+    w = path.open("w")
     assert not is_readable(w)
     assert is_writable(w)
     assert is_seekable(w)
@@ -85,6 +89,7 @@ def test_fs_abilities():
     assert get_content_size(w) == 5
     w.write("abcde")
     assert get_content_size(w) == 10
+    w.close()
 
     class FakeIOError:
         def seekable(self):
@@ -137,18 +142,27 @@ def test_shadow_copy_pickle_file(fs):
         assert isinstance(shadow_copy(f), io.BufferedRandom)
 
 
-def test_pipe_abilities():
+def test_pipe_abilities() -> None:
+    """Both ends of a native pipe are sequential streams."""
     r, w = os.pipe()
-    r = os.fdopen(r, "rb")
-    w = os.fdopen(w, "wb")
+    with os.fdopen(r, "rb") as reader, os.fdopen(w, "wb") as writer:
+        assert is_readable(reader)
+        assert not is_writable(reader)
+        assert not is_seekable(reader)
 
-    assert is_readable(r)
-    assert not is_writable(r)
-    assert not is_seekable(r)
+        assert not is_readable(writer)
+        assert is_writable(writer)
+        assert not is_seekable(writer)
 
-    assert not is_readable(w)
-    assert is_writable(w)
-    assert not is_seekable(w)
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows pipe seekability")
+def test_pipe_reported_as_seekable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recognize a native pipe even when its stream reports seekable."""
+    r, w = os.pipe()
+    with os.fdopen(r, "r") as reader, os.fdopen(w, "wb") as writer:
+        for stream in (reader, writer):
+            monkeypatch.setattr(stream, "seekable", lambda: True)
+            assert not is_seekable(stream)
 
 
 def test_s3_abilities(client):

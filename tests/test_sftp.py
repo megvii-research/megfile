@@ -9,6 +9,7 @@ from typing import List, Optional
 
 import paramiko
 import pytest
+from pyfakefs.fake_filesystem import OSType
 
 from megfile import sftp_path
 from megfile.errors import SameFileError
@@ -170,6 +171,8 @@ def _fake_exec_command(
 
 @pytest.fixture
 def sftp_mocker(fs, mocker):
+    """Serve the mock SFTP filesystem using Unix path and permission rules."""
+    fs.os = OSType.LINUX
     client = FakeSFTPClient()
     sftp_path._patch_sftp_client_request(client, "")
     mocker.patch("megfile.sftp_path._get_sftp_client", return_value=client)
@@ -1061,10 +1064,9 @@ def test_sftp_add_host_key(fs, mocker):
         assert "127.0.0.1 ssh-ed25519 test\n" == f.read()
     assert connect_times == 2
 
-    file_stat = os.stat(host_key_path)
-    assert stat.S_IMODE(file_stat.st_mode) == 0o600
-    dir_stat = os.stat(os.path.dirname(host_key_path))
-    assert stat.S_IMODE(dir_stat.st_mode) == 0o700
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(host_key_path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(os.path.dirname(host_key_path)).st_mode) == 0o700
 
     mocker.patch("paramiko.hostkeys.HostKeys.lookup", return_value="ssh-rsa")
     sftp.sftp_add_host_key("127.0.0.1")

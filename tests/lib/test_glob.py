@@ -81,8 +81,10 @@ def fs_setup(fs, file_list=FILE_LIST):
                 writer.write(file.body)
 
 
-def assert_glob(pattern, expected, recursive=True):
-    assert sorted(glob.glob(pattern, recursive=recursive)) == sorted(expected)
+def assert_glob(pattern: str, expected: list[str], recursive: bool = True) -> None:
+    """Compare local glob paths while retaining any trailing separators."""
+    paths = glob.glob(pattern, recursive=recursive)
+    assert sorted(path.replace(os.sep, "/") for path in paths) == sorted(expected)
 
 
 def _glob_with_common_wildcard():

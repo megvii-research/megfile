@@ -1,3 +1,6 @@
+from pathlib import Path
+from typing import Any
+
 import pytest
 
 from megfile.errors import S3ConfigError
@@ -7,7 +10,14 @@ from tests.test_s3 import s3_empty_client  # noqa: F401
 BUCKET = "bucket"
 KEY = "key"
 CONTENT = b"block0\n block1\n block2"
-LOCAL_PATH = "/tmp/localfile"
+
+
+@pytest.fixture
+def local_file(tmp_path: Path) -> Path:
+    """Create the local reference file used to compare file modes."""
+    path = tmp_path / "localfile"
+    path.write_bytes(CONTENT)
+    return path
 
 
 @pytest.fixture
@@ -127,13 +137,12 @@ def assert_write_lines(fp1, fp2, buffer):
     assert load_content(fp1) == load_content(fp2)
 
 
-def test_s3_memory_handler_mode_rb(client):
+def test_s3_memory_handler_mode_rb(client: Any, local_file: Path) -> None:
+    """Compare rb mode with a native file."""
     client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
 
     with (
-        open(LOCAL_PATH, "rb") as fp1,
+        local_file.open("rb") as fp1,
         S3MemoryHandler(BUCKET, KEY, "rb", s3_client=client) as fp2,
     ):
         assert_ability(fp1, fp2)
@@ -155,13 +164,12 @@ def test_s3_memory_handler_mode_rb(client):
             fp2.writelines([])
 
 
-def test_s3_memory_handler_mode_wb(client):
+def test_s3_memory_handler_mode_wb(client: Any, local_file: Path) -> None:
+    """Compare wb mode with a native file."""
     client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
 
     with (
-        open(LOCAL_PATH, "wb") as fp1,
+        local_file.open("wb") as fp1,
         S3MemoryHandler(BUCKET, KEY, "wb", s3_client=client) as fp2,
     ):
         assert_ability(fp1, fp2)
@@ -181,13 +189,12 @@ def test_s3_memory_handler_mode_wb(client):
             fp2.readlines()
 
 
-def test_s3_memory_handler_mode_ab(client):
+def test_s3_memory_handler_mode_ab(client: Any, local_file: Path) -> None:
+    """Compare ab mode with a native file."""
     client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
 
     with (
-        open(LOCAL_PATH, "ab") as fp1,
+        local_file.open("ab") as fp1,
         S3MemoryHandler(BUCKET, KEY, "ab", s3_client=client) as fp2,
     ):
         assert_ability(fp1, fp2)
@@ -201,58 +208,16 @@ def test_s3_memory_handler_mode_ab(client):
         assert_write_lines(fp1, fp2, CONTENT)
 
 
-def test_s3_memory_handler_mode_rbp(client):
+@pytest.mark.parametrize("mode", ["rb+", "wb+", "ab+"])
+def test_s3_memory_handler_update_mode(
+    client: Any, local_file: Path, mode: str
+) -> None:
+    """Compare reads and writes in update mode with the native file."""
     client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
 
     with (
-        open(LOCAL_PATH, "rb+") as fp1,
-        S3MemoryHandler(BUCKET, KEY, "rb+", s3_client=client) as fp2,
-    ):
-        assert_ability(fp1, fp2)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 0)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 1)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 2)
-        assert_read(fp1, fp2, 5)
-
-
-def test_s3_memory_handler_mode_rbp(client):
-    client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
-
-    with (
-        open(LOCAL_PATH, "wb+") as fp1,
-        S3MemoryHandler(BUCKET, KEY, "wb+", s3_client=client) as fp2,
-    ):
-        assert_ability(fp1, fp2)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 0)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 1)
-        assert_read(fp1, fp2, 5)
-        assert_write(fp1, fp2, CONTENT)
-        assert_seek(fp1, fp2, 0, 2)
-        assert_read(fp1, fp2, 5)
-
-
-def test_s3_memory_handler_mode_rbp(client):
-    client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
-
-    with (
-        open(LOCAL_PATH, "ab+") as fp1,
-        S3MemoryHandler(BUCKET, KEY, "ab+", s3_client=client) as fp2,
+        local_file.open(mode) as fp1,
+        S3MemoryHandler(BUCKET, KEY, mode, s3_client=client) as fp2,
     ):
         assert_ability(fp1, fp2)
         assert_read(fp1, fp2, 5)
@@ -280,8 +245,6 @@ def error_client(s3_empty_client, fs):
 
 def test_s3_memory_handler_error(error_client):
     error_client.put_object(Bucket=BUCKET, Key=KEY, Body=CONTENT)
-    with open(LOCAL_PATH, "wb") as writer:
-        writer.write(CONTENT)
 
     with pytest.raises(S3ConfigError):
         with S3MemoryHandler(BUCKET, KEY, "ab", s3_client=error_client):
