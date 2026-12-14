@@ -123,6 +123,12 @@ class ShareCacheFutureManager(LRUCacheFutureManager):
                         future.add_done_callback(partial(self._discard_unused, key))
 
     @property
+    def available_bytes(self) -> int:
+        """Return a snapshot of the shared budget left for direct reads."""
+        with self._lock:
+            return self._byte_limit - self._reserved
+
+    @property
     def finished(self) -> bool:
         """Return whether all retained downloads have finished."""
         with self._lock:
@@ -182,7 +188,7 @@ class S3ShareCacheReader(S3PrefetchReader):
             the first read. Set ``0`` to disable read-ahead.
         """
         self._cache_key = cache_key
-        self._byte_limit = max(block_size, max_buffer_size)
+        self._byte_limit = max(int(block_size), int(max_buffer_size))
         self._private_version = object()
         self._demand_future: Optional[Future] = None
         super().__init__(
@@ -223,6 +229,13 @@ class S3ShareCacheReader(S3PrefetchReader):
         return BlockRange(
             self._source, start, min(start + self._block_size, self._content_size)
         )
+
+    @property
+    def _available_buffer_size(self) -> int:
+        """Account for the actual byte ranges reserved by all shared readers."""
+        if not self._block_capacity:
+            return 0
+        return self._futures.available_bytes
 
     def _has_cached_block(self, index: int) -> bool:
         """:param index: Logical block to look up in the shared cache."""

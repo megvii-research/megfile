@@ -676,75 +676,84 @@ def test_shared_open_missing_object_without_cache(client: Any) -> None:
 
 @pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
 @pytest.mark.parametrize("budget", [0, 4])
-def test_s3_ignored_range(reader_class: type[S3PrefetchReader], budget: int) -> None:
-    """Read the correct range when each GET returns the entire object.
+def test_s3_ignored_range(
+    mocker: MockerFixture, reader_class: type[S3PrefetchReader], budget: int
+) -> None:
+    """Reject an oversized response without reading the body or moving the cursor.
 
+    :param mocker: Defer the first GET until after seeking.
     :param reader_class: Reader with private or shared caching.
     :param budget: Cache disabled or limited to one block.
     """
-    content = b"abcdefghij"
-    client = Mock()
-    client.head_object.return_value = {"ContentLength": len(content)}
-
-    def full_response(**kwargs: Any) -> dict:
-        """Return a fresh full response to every range request."""
-        return {"ContentLength": len(content), "Body": BytesIO(content)}
-
-    client.get_object.side_effect = full_response
-    with reader_class(
-        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=budget
-    ) as reader:
-        assert reader.read() == content
-        reader.seek(5)
-        assert reader.read(3) == content[5:8]
-        assert reader.read() == content[8:]
-
-
-def test_s3_ignored_range_limits_body_reads() -> None:
-    """Skip a full response prefix in bounded chunks and stop at the range end."""
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", True)
     client = Mock()
     client.head_object.return_value = {"ContentLength": len(CONTENT)}
     body = Mock(wraps=BytesIO(CONTENT))
     client.get_object.return_value = {"ContentLength": len(CONTENT), "Body": body}
-    with S3PrefetchReader(
-        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=0
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=budget
     ) as reader:
         reader.seek(13)
-        assert reader.read(2) == CONTENT[13:15]
-    sizes = [call.args[0] if call.args else -1 for call in body.read.call_args_list]
-    assert all(0 < size <= 4 for size in sizes)
-    assert sum(sizes) == 15
+        with pytest.raises(S3InvalidRangeError):
+            reader.read(2)
+        assert reader.tell() == 13
+    body.read.assert_not_called()
     body.close.assert_called_once()
 
 
-def test_s3_invalid_first_range_is_not_an_empty_object(mocker: MockerFixture) -> None:
-    """Reject an invalid initial range without falling back to an unbounded GET.
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+@pytest.mark.parametrize("recovers", [True, False])
+def test_s3_invalid_first_range_uses_head(
+    mocker: MockerFixture, reader_class: type[S3PrefetchReader], recovers: bool
+) -> None:
+    """Use HEAD on open and validate the next range when reading.
 
     :param mocker: Ensure the first block is requested on open.
+    :param reader_class: Reader with private or shared caching.
+    :param recovers: Whether the next GET returns the requested range.
     """
     mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
     client = Mock()
-    client.head_object.return_value = {"ContentLength": 8}
-    client.get_object.return_value = {
-        "ContentRange": "bytes 4-7/8",
-        "Body": BytesIO(b"efgh"),
-    }
-    with pytest.raises(S3InvalidRangeError):
-        S3PrefetchReader(BUCKET, KEY, s3_client=client, block_size=4)
-    client.get_object.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=0-3")
+    client.head_object.return_value = {"ContentLength": 8, "ETag": "v1"}
+    client.get_object.side_effect = [
+        {"ContentRange": "bytes 4-7/8", "Body": BytesIO(b"efgh")},
+        {
+            "ContentRange": "bytes 0-3/8" if recovers else "bytes 4-7/8",
+            "Body": BytesIO(b"abcd" if recovers else b"efgh"),
+            "ETag": "v1",
+        },
+    ]
+    with reader_class(BUCKET, KEY, s3_client=client, block_size=4) as reader:
+        client.head_object.assert_called_once_with(Bucket=BUCKET, Key=KEY)
+        client.get_object.assert_called_once_with(
+            Bucket=BUCKET, Key=KEY, Range="bytes=0-3"
+        )
+        assert reader._content_size == 8
+        assert reader._content_etag == "v1"
+        if recovers:
+            assert reader.read(4) == b"abcd"
+        else:
+            with pytest.raises(S3InvalidRangeError):
+                reader.read(4)
+            assert reader.tell() == 0
+        client.get_object.assert_called_with(Bucket=BUCKET, Key=KEY, Range="bytes=0-3")
 
 
-@pytest.mark.parametrize("header", ["bytes 0-3/8", "bytes 4-5/8"])
-def test_s3_wrong_content_range(header: str) -> None:
-    """Reject a wrong range and allow a retry from the original cursor.
+@pytest.mark.parametrize(
+    ("header", "length"), [("bytes 0-3/8", 4), ("bytes 4-5/8", 2), ("bytes 4-7/8", 2)]
+)
+def test_s3_wrong_content_range(header: str, length: int) -> None:
+    """Reject inconsistent range headers and allow a retry from the original cursor.
 
-    :param header: Incorrect start or end in the second response.
+    :param header: ContentRange of the second response.
+    :param length: ContentLength of the second response.
     """
     client = Mock()
     client.head_object.return_value = {"ContentLength": 8}
+    body = Mock(wraps=BytesIO(b"abcd"[:length]))
     client.get_object.side_effect = [
         {"ContentRange": "bytes 0-3/8", "Body": BytesIO(b"abcd")},
-        {"ContentRange": header, "Body": BytesIO(b"abcd")},
+        {"ContentRange": header, "ContentLength": length, "Body": body},
         {"ContentRange": "bytes 4-7/8", "Body": BytesIO(b"efgh")},
     ]
     with S3PrefetchReader(
@@ -753,6 +762,7 @@ def test_s3_wrong_content_range(header: str) -> None:
         assert reader.read(1) == b"a"
         with pytest.raises(S3InvalidRangeError):
             reader.read()
+        body.read.assert_not_called()
         assert reader.tell() == 1
         assert reader.read() == b"bcdefgh"
 
@@ -975,12 +985,90 @@ def test_seek_prioritizes_queued_demand(client: Any, mocker: MockerFixture) -> N
     ]
 
 
+@pytest.mark.parametrize(
+    ("budget", "forward", "length", "ranges"),
+    [
+        (0, None, 9, ["bytes=13-16", "bytes=17-20", "bytes=21-21"]),
+        (4, None, 8, ["bytes=13-16", "bytes=17-20"]),
+        (12, None, 8, ["bytes=13-20"]),
+        (12, 0, 17, ["bytes=13-20", "bytes=21-28", "bytes=29-29"]),
+    ],
+)
+def test_direct_read_available_budget(
+    client: Any,
+    mocker: MockerFixture,
+    budget: int,
+    forward: int | None,
+    length: int,
+    ranges: list[str],
+) -> None:
+    """Bound direct requests without evicting the cached first block.
+
+    :param client: S3 client with the test object.
+    :param mocker: Track requests after opening the object.
+    :param budget: Cache size in bytes, or zero to disable caching.
+    :param forward: Automatic or disabled read-ahead.
+    :param length: Number of bytes to read after seeking.
+    :param ranges: Expected inclusive ranges in request order.
+    """
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    with S3PrefetchReader(
+        BUCKET,
+        KEY,
+        s3_client=client,
+        block_size=4,
+        max_buffer_size=budget,
+        block_forward=forward,
+    ) as reader:
+        get = mocker.spy(client, "get_object")
+        reader.seek(13)
+        buf = bytearray(length)
+        assert reader.readinto(buf) == length
+        assert buf == CONTENT[13 : 13 + length]
+        assert reader.tell() == 13 + length
+        assert [call.kwargs["Range"] for call in get.call_args_list] == ranges
+        assert reader._cached_blocks == ([0] if budget else [])
+
+
+def test_shared_direct_read_available_bytes(client: Any, mocker: MockerFixture) -> None:
+    """Count a peer's differently sized block until its handle closes.
+
+    :param client: S3 client shared by both handles.
+    :param mocker: Track the exact ranges requested by the smaller reader.
+    """
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    client.put_object(Bucket=BUCKET, Key="peer", Body=CONTENT)
+    with S3ShareCacheReader(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=16
+    ) as reader:
+        with S3ShareCacheReader(
+            BUCKET, "peer", s3_client=client, block_size=6, max_buffer_size=16
+        ) as peer:
+            assert peer._futures is reader._futures
+            get = mocker.spy(client, "get_object")
+            reader.seek(13)
+            assert reader.read(8) == CONTENT[13:21]
+            assert [call.kwargs["Range"] for call in get.call_args_list] == [
+                "bytes=13-18",
+                "bytes=19-20",
+            ]
+        get.reset_mock()
+        reader.seek(13)
+        assert reader.read(8) == CONTENT[13:21]
+        get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=13-20")
+
+
 def test_seek_batches_bounded_demand(client: Any, mocker: MockerFixture) -> None:
-    """Read an unaligned demand in two budget-sized pieces with no lookahead."""
+    """Retry both direct requests when the second one fails.
+
+    :param client: S3 client with the test object.
+    :param mocker: Simulate a changed ETag and record the retried ranges.
+    """
     content = bytes(range(128))
     client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
     with S3PrefetchReader(
-        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=16, max_workers=1
+        BUCKET, KEY, s3_client=client, block_size=16, max_buffer_size=32, max_workers=1
     ) as reader:
         reader.seek(47)
         original = client.get_object

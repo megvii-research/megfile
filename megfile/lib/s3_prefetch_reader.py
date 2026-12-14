@@ -30,7 +30,8 @@ class S3PrefetchReader(BasePrefetchReader):
     """Read S3 objects using ranged GETs and a bounded block cache.
 
     By default, opening the object fetches the first block and records its
-    ETag. Opening uses HEAD if lazy prefetch is enabled or caching is disabled.
+    ETag. Opening uses HEAD if lazy prefetch is enabled, caching is disabled,
+    or the initial range is invalid.
     A later GET with a different ETag raises ``S3FileChangedError``.
 
     :param bucket: S3 bucket name.
@@ -93,10 +94,9 @@ class S3PrefetchReader(BasePrefetchReader):
         try:
             response = self._fetch_response(start=0, end=self._block_size - 1)
         except S3InvalidRangeError:
-            # Empty objects have no valid range. Confirm without a full GET.
-            if self._head_size():
-                raise
-            return 0
+            # Empty objects have no valid range. For nonempty objects, let
+            # the first read request the bytes it needs.
+            return self._head_size()
 
         self._content_etag = response.get("ETag")
         first_future = Future()
@@ -115,16 +115,14 @@ class S3PrefetchReader(BasePrefetchReader):
             self._key,
         )
 
-    def _read_range(self, response: dict, start: int, end: int) -> bytes:
-        """Read the requested interval even if the endpoint ignored Range.
+    def _validate_range(self, response: dict, start: int, end: int) -> None:
+        """Check the response headers before reading a requested range.
 
-        :param response: S3 GET response with an open body.
+        :param response: S3 GET response.
         :param start: First requested byte.
         :param end: Last requested byte, inclusive.
-        :returns: The requested bytes, clipped at EOF.
         :raises S3InvalidRangeError: If the returned range is inconsistent.
         """
-        body = response["Body"]
         header = response.get("ContentRange")
         if header:
             interval, _, total = header.partition("/")
@@ -134,24 +132,13 @@ class S3PrefetchReader(BasePrefetchReader):
                 raise S3InvalidRangeError(
                     f"Expected bytes={start}-{end} for {self.name!r}, got {header!r}"
                 )
-        elif response.get("ContentLength", 0) > end - start + 1:
-            # A full response starts at byte zero. Discard its prefix in
-            # bounded reads and let the caller close the unused suffix.
-            remaining = start
-            while remaining:
-                skipped = len(body.read(min(self._block_size, remaining)))
-                if not skipped:
-                    raise S3InvalidRangeError(f"Unexpected EOF: {self.name!r}")
-                remaining -= skipped
-            data = body.read(end - start + 1)
-            if len(data) != end - start + 1:
-                raise S3InvalidRangeError(f"Unexpected EOF: {self.name!r}")
-            return data
-
-        data = body.read()
-        if header and len(data) != end - start + 1:
-            raise S3InvalidRangeError(f"Body does not match {header!r}: {self.name!r}")
-        return data
+        size = end - start + 1
+        length = response.get("ContentLength")
+        if length is not None and (length > size or (header and length < size)):
+            raise S3InvalidRangeError(
+                f"Unexpected ContentLength {length} for bytes={start}-{end} "
+                f"of {self.name!r}"
+            )
 
     def _fetch_response(
         self, start: Optional[int] = None, end: Optional[int] = None
@@ -177,10 +164,8 @@ class S3PrefetchReader(BasePrefetchReader):
                         % (self.name, self._content_etag, etag)
                     )
                 if start is not None and end is not None:
-                    data = self._read_range(response, start, end)
-                else:
-                    data = body.read()
-                response["Body"] = BytesIO(data)
+                    self._validate_range(response, start, end)
+                response["Body"] = BytesIO(body.read())
             return response
 
         fetch_response = patch_method(

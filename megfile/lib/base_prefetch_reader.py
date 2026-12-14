@@ -223,10 +223,6 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             size = min(size, self._content_size - self._offset)
 
         self._read_after_jump = False
-        if not self._block_capacity:
-            self._block_index, self._cached_offset = divmod(
-                self._offset, self._block_size
-            )
         data = self._buffer.readline(size)
         if len(data) == size or (len(data) > 0 and data[-1] == NEWLINE):
             self._offset += len(data)
@@ -259,12 +255,20 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._block_index, self._cached_offset = divmod(self._offset, self._block_size)
         return data
 
+    @property
+    def _available_buffer_size(self) -> int:
+        """Return the bytes left after accounting for cached and pending blocks."""
+        if not self._block_capacity:
+            return 0
+        return max(0, self._block_capacity - len(self._futures)) * self._block_size
+
     def readinto(self, buffer: bytearray) -> int:
         """Fill a writable buffer from the current position, stopping at EOF.
 
         After a seek outside the automatic window, an uncached read of up to
-        twice the effective cache budget requests only the required bytes.
-        Larger reads use the block cache and background downloads.
+        twice the block size requests only the required bytes. Direct requests
+        use the remaining cache budget as a size limit, with a minimum limit
+        of one block even when the cache is full or disabled.
 
         :param buffer: Destination for the bytes read.
         :returns: Bytes written, or zero at EOF or for an empty buffer.
@@ -281,25 +285,29 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
 
         # Batch a bounded demand after a jump. Longer reads can benefit from
         # the parallel block pipeline instead of serializing a whole suffix.
-        budget = self._block_capacity * self._block_size
         direct = self._block_forward == 0 and (
-            not self._is_auto_scaling or (self._read_after_jump and size <= 2 * budget)
+            not self._is_auto_scaling
+            or (self._read_after_jump and size <= 2 * self._block_size)
         )
         if not self._block_capacity or (
             direct and not self._has_cached_block(self._offset // self._block_size)
         ):
-            limit = budget if self._is_auto_scaling else size
             origin = self._offset
+            count = 0
             try:
-                count = 0
-                while count < size:
-                    requested = min(limit, size - count)
-                    data = self._read(requested)
-                    buffer[count : count + len(data)] = data
-                    count += len(data)
-                    if len(data) < requested:
-                        break
-                    del data
+                # Chunk large reads to bound temporary memory. A memoryview
+                # avoids the extra copy made by bytearray slice assignment.
+                # On a short read, leave the rest of the caller's buffer intact.
+                with memoryview(buffer) as view:
+                    while count < size:
+                        limit = max(self._block_size, self._available_buffer_size)
+                        requested = min(limit, size - count)
+                        data = self._read(requested)
+                        view[count : count + len(data)] = data
+                        count += len(data)
+                        if len(data) < requested:
+                            break
+                        del data
             except BaseException:
                 # A failed second range must leave the caller at the start of
                 # its read, including for a retry after an ETag change.

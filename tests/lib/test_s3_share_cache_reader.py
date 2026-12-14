@@ -518,18 +518,19 @@ def test_running_shared_range_retains_its_reservation_until_finished() -> None:
     assert not manager
 
 
-def test_full_first_response_fits_one_shared_block() -> None:
-    """Cache only block zero when opening yields the complete body."""
+def test_full_first_response_fits_one_shared_block(mocker: MockerFixture) -> None:
+    """Accept a full response without ContentRange for a small object.
+
+    :param mocker: Request the first block on open.
+    """
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
     client = Mock()
-    client.get_object.side_effect = [
-        {"ContentLength": 8, "Body": BytesIO(b"abcdefgh")},
-        {"ContentRange": "bytes 4-7/8", "Body": BytesIO(b"efgh")},
-    ]
+    client.get_object.return_value = {"ContentLength": 3, "Body": BytesIO(b"abc")}
     with S3ShareCacheReader(
         BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=4
     ) as reader:
-        assert reader.read() == b"abcdefgh"
-    assert client.get_object.call_args.kwargs["Range"] == "bytes=4-7"
+        assert reader.read() == b"abc"
+    client.get_object.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=0-3")
 
 
 @pytest.mark.parametrize(
