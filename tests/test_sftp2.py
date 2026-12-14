@@ -6,6 +6,7 @@ import subprocess
 from typing import List
 
 import pytest
+from pyfakefs.fake_filesystem import OSType
 
 from tests.compat import sftp2
 
@@ -236,6 +237,8 @@ def _fake_exec_command(
 
 @pytest.fixture
 def sftp2_mocker(fs, mocker):
+    """Serve the mock SFTP filesystem using Unix path and permission rules."""
+    fs.os = OSType.LINUX
     client = FakeSFTP2Client()
     session = FakeSSH2Session()
     mocker.patch("megfile.sftp2_path.get_sftp2_client", return_value=client)
