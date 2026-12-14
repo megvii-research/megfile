@@ -22,16 +22,22 @@ DEFAULT_TIMEOUT = (60, 60 * 60 * 24)
 
 
 class HttpPrefetchReader(BasePrefetchReader):
-    """
-    Reader to fast read the http content, service must support Accept-Ranges.
+    """Read HTTP content using byte ranges and an LRU block cache.
 
-    This will divide the file content into equal parts of block_size size, and will use
-    LRU to cache at most blocks in max_buffer_size memory.
-
-    open(), seek() and read() will trigger prefetch read.
-
-    The prefetch will cached block_forward blocks of data from offset position
-    (the position after reading if the called function is read).
+    :param url: HTTP or HTTPS URL that supports byte ranges.
+    :param session: Session for range requests. Omit to create a new session.
+    :param content_size: Known file size in bytes if no file metadata is given.
+    :param content_stat: File metadata to use instead of probing the server.
+    :param block_size: Size of each block in bytes.
+    :param max_buffer_size: Cache budget in bytes. Zero disables caching
+        and read-ahead.
+    :param block_forward: Number of blocks to prefetch beyond the current block.
+        With ``None`` (default), the window starts at zero, grows as sequential
+        reads cross block boundaries and resets to zero on a seek outside it.
+        A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+    :param max_workers: Private download thread count. The default ``None``
+        uses the shared thread pool.
+    :param max_retries: Retry limit for transient request failures.
     """
 
     def __init__(
@@ -40,13 +46,14 @@ class HttpPrefetchReader(BasePrefetchReader):
         *,
         session: Optional[requests.Session] = None,
         content_size: Optional[int] = None,
-        content_stat=UNKNOWN_STAT,
+        content_stat: object = UNKNOWN_STAT,
         block_size: int = READER_BLOCK_SIZE,
         max_buffer_size: int = READER_MAX_BUFFER_SIZE,
         block_forward: Optional[int] = None,
         max_retries: int = HTTP_MAX_RETRY_TIMES,
         max_workers: Optional[int] = None,
-    ):
+    ) -> None:
+        """Initialize the reader at byte zero using the supplied connection settings."""
         self._url = url
         self._content_size = content_size
         self._session = session or requests.Session()
@@ -74,6 +81,7 @@ class HttpPrefetchReader(BasePrefetchReader):
 
     @property
     def name(self) -> str:
+        """Return the URL used for HTTP requests."""
         return fspath(self._url)
 
     def _fetch_response(

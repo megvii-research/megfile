@@ -724,16 +724,25 @@ def smart_open(
     :param buffering: buffering is an optional integer used to
         set the buffering policy. Only be used when support.
     :param followlinks: follow symbolic link, default `False`. Only be used when support
-    :param s3_open_func: Function used to open s3_url. Require the function includes
-        2 necessary parameters, file path and mode. only be used in s3 path.
-    :param max_workers: Max download / upload thread number, `None` by default,
-        will use global thread pool with 8 threads. Only be used in s3, http, hdfs.
-    :param max_buffer_size: Max cached buffer size in memory, 128MB by default.
-        Set to `0` will disable cache. Only be used in s3, http, hdfs.
-    :param block_forward: How many blocks of data cached from offset position, only for
-        read mode. Only be used in s3, http, hdfs.
-    :param block_size: Size of single block. Each block will be uploaded by single
-        thread. Only be used in s3, http, hdfs.
+    :param s3_open_func: S3 opener accepting a path and mode. The default
+        :func:`~megfile.s3_path.s3_buffered_open` supports read-ahead and
+        optional cache sharing. Other openers may accept fewer options.
+    :param max_workers: Private transfer thread count. By default, prefetch
+        readers share a pool of eight threads per reader class and process.
+    :param max_buffer_size: Buffer budget in bytes. Prefetch readers default
+        to 128 MiB. Set to ``0`` to disable caching and read-ahead.
+    :param block_forward: Number of blocks to prefetch beyond the current block
+        for S3, HTTP(S), HDFS and WebDAV readers that support prefetching.
+        With ``None`` (default), the window starts at zero, grows as sequential
+        reads cross block boundaries (1, 2, 4, ...), and resets to zero when
+        a seek leaves the window. A positive integer fixes the window size
+        and must be less than the cache capacity in blocks. Set ``0`` to
+        disable read-ahead.
+    :param block_size: Transfer block size in bytes. Prefetch readers default
+        to 8 MiB per block.
+    :param share_cache_key: Optional S3 cache group. Readers in the same thread
+        with the same key and byte budget can reuse downloads while keeping
+        independent positions.
     :param buffered: If you are operating pickle file without .pkl or .pickle extension,
         please set this to True to avoid the performance issue.
 

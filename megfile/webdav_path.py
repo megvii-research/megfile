@@ -844,13 +844,26 @@ class WebdavPath(URIPath):
         atomic: bool = False,
         **kwargs,
     ) -> IO:
-        """Open a file on the path.
+        """Open a WebDAV file for reading or writing.
 
-        :param mode: Mode to open file
-        :param buffering: buffering policy
-        :param encoding: encoding for text mode
-        :param errors: error handling for text mode
-        :returns: File-Like object
+        Read-only handles use a seekable prefetch reader when the server
+        supports byte ranges. Other requests use an in-memory file handler.
+
+        :param mode: File mode, such as ``rb`` for binary reads.
+        :param encoding: Text encoding for text mode.
+        :param errors: Error handling policy for text mode.
+        :param max_workers: Private download thread count. The default ``None``
+            uses the shared thread pool.
+        :param block_size: Size of each download block in bytes (default 8 MiB).
+        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).
+            Zero disables caching and read-ahead.
+        :param block_forward: Number of blocks to prefetch beyond the current block.
+            With ``None`` (default), the window starts at zero, grows as sequential
+            reads cross block boundaries and resets to zero on a seek outside it.
+            A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+        :param atomic: Abort pending writes if the context exits with an exception.
+        :returns: A file-like object in the requested mode.
+        :raises ValueError: If the mode is unsupported or the window is too large.
         """
         stat = self._stat_or_none()
 

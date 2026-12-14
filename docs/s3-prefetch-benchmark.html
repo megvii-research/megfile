@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S3 prefetch reader benchmark · megfile 5.1 vs. 6.0</title>
+<style>
+:root { color-scheme: light; font-family: Inter, system-ui, sans-serif; color: #1b302c; background: #f5f7f5; }
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.6; }
+main { max-width: 1220px; margin: auto; padding: 36px clamp(16px, 5vw, 64px) 60px; }
+header { border-top: 4px solid #196a57; border-bottom: 1px solid #bbc9c3; padding: 20px 0; }
+h1 { font-size: clamp(30px, 4vw, 46px); line-height: 1.15; margin: 4px 0; }
+h2 { margin: 32px 0 12px; font-size: 24px; }
+p, li { color: #485d56; }
+header p, section p { margin: 8px 0; }
+.nav { display: flex; flex-wrap: wrap; gap: 5px 20px; }
+a { color: #175e4e; text-underline-offset: 3px; }
+.formats { width: 100%; border-collapse: collapse; background: white; font-size: 14px; }
+.formats th, .formats td { padding: 9px clamp(6px, 1vw, 14px); border-bottom: 1px solid #d4dfd9; text-align: left; vertical-align: top; }
+.formats thead th { background: #e7eee9; }
+.formats tbody th { width: 13%; }
+.formats td { width: 43.5%; color: #485d56; }
+.prose ul { padding-left: 1.3em; } .prose li { margin: 5px 0; }
+figure { margin: 0; border: 1px solid #c8d5cf; background: white; border-radius: 8px; }
+figcaption { display: flex; flex-wrap: wrap; gap: 9px 25px; justify-content: space-between; align-items: center; padding: 16px 20px; }
+figcaption strong { display: block; font-size: 20px; }
+#scale, figcaption label { color: #50645c; font-size: 13px; }
+figcaption label, select { max-width: 100%; }
+select { font: inherit; color: #1b302c; padding: 6px; border: 1px solid #9eb2a7; border-radius: 4px; background: white; }
+.legend { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap;
+  gap: 5px 22px; list-style: none; margin: 0; padding: 8px 20px;
+  background: #fff; border-block: 1px solid #dce5df; font-size: 13px; }
+.legend li { display: flex; align-items: center; gap: 6px; color: #30443c; }
+.legend li::before { content: ""; width: 12px; height: 12px; background: var(--series); }
+.legend li:nth-child(1), .bar:nth-child(1) { --series: #92a9ce; }
+.legend li:nth-child(2), .bar:nth-child(2) { --series: #75b39f; }
+.legend li:nth-child(3), .bar:nth-child(3) { --series: #415e97; }
+.legend li:nth-child(4), .bar:nth-child(4) { --series: #137052; }
+#plot { padding: 4px clamp(12px, 2vw, 24px) 20px; }
+#plot h3 { margin: 18px 0 6px; font-size: 15px; color: #344c42; }
+.queries { margin: 0; padding: 0; list-style: none; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); row-gap: 6px; }
+.query { min-width: 0; text-align: center; }
+.bars { display: flex; align-items: flex-end; justify-content: center; height: 140px;
+  gap: 5px; margin-top: 20px; border-bottom: 1px solid #7f9288;
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), #e4ebe7 calc(25% - 1px) 25%); }
+.bar { position: relative; width: min(19%, 36px); background: var(--series); }
+.value { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%);
+  color: #263a33; white-space: nowrap; font: 11px/1.5 "IBM Plex Mono", monospace; }
+.query-name { display: block; padding: 5px; font-size: 13px; font-weight: 600; color: #30483e; }
+@media screen and (max-width: 640px) {
+  .formats thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .formats tbody, .formats tr { display: block; }
+  .formats tbody th, .formats td { display: block; width: auto; border: 0; padding: 8px 12px; }
+  .formats tbody th { background: #e7eee9; }
+  .formats td + td { padding-top: 0; }
+}
+@media print {
+  .nav, figcaption label { display: none; }
+  main { max-width: none; padding: 0; }
+  .legend { position: static; } .query { break-inside: avoid; } * { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>S3 prefetch reader benchmark</h1>
+  <p>December 7, 2026 · megfile 5.1 vs. 6.0 · MinIO</p>
+  <nav class="nav" aria-label="Report sections">
+    <a href="#formats">File formats and access patterns</a>
+    <a href="#environment">Test environment and methodology</a>
+    <a href="#results">Results</a>
+  </nav>
+</header>
+<section id="formats">
+<h2 id="formats-title">File formats and access patterns</h2>
+<table class="formats" aria-labelledby="formats-title">
+  <thead>
+    <tr><th scope="col">Format</th><th scope="col">Access pattern</th><th scope="col">What we measured</th></tr>
+  </thead>
+  <tbody>
+    <tr><th scope="row">TXT</th>
+      <td>Open the same file twice. Preview the first 4 KiB on one pass and scan the entire file in 256 KiB reads on the other.</td>
+      <td>How much extra data does the reader download for a 4 KiB preview? How long does it take to return the first chunk and finish the full scan?</td></tr>
+    <tr><th scope="row">JSONL</th>
+      <td>Read and parse variable-length UTF-8 records one line at a time until the end of the file.</td>
+      <td>How many GET requests do small sequential reads trigger, and how long does it take to parse the entire file?</td></tr>
+    <tr><th scope="row">ZIP64</th>
+      <td>Open an archive of 100,000 small images with a cold cache. Parse the central directory, then retrieve one image by name from the middle of the archive.</td>
+      <td>How much time and data does each step require, from reading the directory to fetching the image?</td></tr>
+    <tr><th scope="row">MP4</th>
+      <td>Use two copies of the same 30-second video, one with the index at the start and one at the end. Decode the first frame, then seek to the same timestamps in each copy and decode consecutive frames.</td>
+      <td>How does index placement affect the time from opening the file to decoding the first frame, and from the first seek to decoding the target frame?</td></tr>
+    <tr><th scope="row">Parquet</th>
+      <td>Read a table with 16 columns and 8 row groups. Read the whole table, then just the first and last columns, then those two columns in only the first and last row groups.</td>
+      <td>Does skipping columns and row groups reduce the number of S3 GET requests and the volume of data downloaded?</td></tr>
+    <tr><th scope="row">HDF5</th>
+      <td>Read two 256 KiB slices from the same compressed array. One fits in a single HDF5 chunk and the other spans four chunks. Read the second slice again.</td>
+      <td>How much data does each equal-sized slice require? Does rereading the slice trigger another GET?</td></tr>
+    <tr><th scope="row">PDF</th>
+      <td>Extract text from pages 1, 48, 7 and 48 of a 64-page document, in that order.</td>
+      <td>How much reading does it take to parse the cross-reference table, jump between pages and revisit a page?</td></tr>
+    <tr><th scope="row">PCM / WAV</th>
+      <td>Read audio frames at the same positions in both files. Calculate offsets directly for PCM and parse the header first for WAV. Repeat reads at four frequently accessed positions.</td>
+      <td>How much overhead does the WAV header add to random reads? Can repeated reads reuse data the reader has already downloaded?</td></tr>
+  </tbody>
+</table>
+<p>The TXT file contains 32 MiB + 169 bytes. All five reader blocks fit in the cache. The ZIP archive (85.0 MiB) and HDF5 file (22.2 MiB) each span multiple reader blocks. All other files are smaller than 8 MiB.</p>
+<p>Additional diagnostics cover opening a file without reading it, zero-length reads, short reads at either end of a file, resuming a sequential scan after random reads, and interleaving reads from two handles.</p>
+</section>
+<section id="environment">
+<h2>Test environment and methodology</h2>
+<div class="prose"><ul>
+<li><strong>Versions and inputs.</strong> We ran Python 3.10.18 and compared megfile 5.1.0 (commit <code>58e8401</code>) with the 6.0 reader in the working tree at the time of testing. Both versions used <code>smart_open</code> to run the same queries on the same MinIO objects.</li>
+<li><strong>Network.</strong> We ran MinIO RELEASE.2025-07-23T15-54-02Z locally. The unrestricted link had no added delay or bandwidth cap. For the shaped link, we added 20 ms of delay to outbound traffic from the container and capped aggregate download bandwidth at 10 Gbit/s. After warm-up, the median time for a 1-byte GET rose from 2.8 ms on the unrestricted link to 23.9 ms on the shaped link. Four concurrent 8 MiB downloads on the shaped link achieved a combined 0.52 Gbit/s.</li>
+<li><strong>Concurrency and caching.</strong> All queries used the default 8 MiB reader blocks (8,388,608 bytes), a 128 MiB cache budget and automatic prefetching. File workloads used the default shared pool of eight workers. For comparison, we also ran the full TXT scan with one dedicated worker. The application read 256 KiB per call during each scan.</li>
+<li><strong>Repetitions and verification.</strong> We ran each trial in a fresh process, alternating which version ran first. Each metric shows the median of three trials. We ran 24 queries on two versions and two network profiles for a total of 288 trials. We collected the unrestricted baseline in two batches. The single-worker TXT comparison added 12 trials, bringing the chart total to 300. Every query produced the same SHA-256 digest as its local reference.</li>
+<li><strong>Timing.</strong> Time to first result starts just before opening the file and ends when the application receives the first text chunk, requested image or first frame. For open-only queries, it ends when the application receives the file handle. Total time includes processing the result, closing the handle and waiting for background downloads. MP4 first seek time runs from the first seek request until the decoder produces the target frame. Timings exclude process startup and verification against the local reference.</li>
+</ul></div>
+</section>
+<section id="results">
+  <h2>Results</h2>
+  <figure aria-labelledby="chart-title">
+    <figcaption>
+      <div>
+        <strong id="chart-title">Total time</strong>
+        <span id="scale">Median of 3 trials</span>
+      </div>
+      <label>Metric
+        <select id="metric">
+          <option value="total">Total time (ms)</option>
+          <option value="first">Time to first result (ms)</option>
+          <option value="get">GET requests</option>
+          <option value="bytes">Data downloaded (MiB)</option>
+          <option value="seek">MP4 first seek time (ms)</option>
+        </select>
+      </label>
+    </figcaption>
+    <ul class="legend" aria-label="Bars from left to right in each group">
+      <li>5.1 · Unrestricted</li><li>6.0 · Unrestricted</li>
+      <li>5.1 · 20 ms + 10 Gbit/s</li><li>6.0 · 20 ms + 10 Gbit/s</li>
+    </ul>
+    <div id="plot" aria-labelledby="chart-title" aria-describedby="scale"></div>
+    <noscript>Enable JavaScript to view the bar chart.</noscript>
+  </figure>
+</section>
+</main>
+<script type="application/json" id="measurements">
+[
+  {"group": "File workloads · 8 shared workers", "workload": "head", "label": "TXT · 4 KiB preview", "total": [102.352, 81.494, 1082.752, 565.72], "first": [89.41, 81.084, 574.344, 565.187], "get": [5, 1, 5, 1], "bytes": [33554601, 8388608, 33554601, 8388608]},
+  {"group": "File workloads · 8 shared workers", "workload": "zip-one-image", "label": "ZIP · 1 of 100,000 images", "total": [673.856, 663.549, 2263.84, 2101.208], "first": [656.039, 647.6, 2243.137, 2084.944], "get": [8, 6, 8, 6], "bytes": [63934274, 28291286, 63934274, 28291286]},
+  {"group": "File workloads · 8 shared workers", "workload": "parquet-all", "label": "Parquet · Full table", "total": [251.438, 250.892, 717.641, 727.664], "first": [211.895, 210.353, 681.517, 687.828], "get": [1, 1, 1, 1], "bytes": [8151865, 8151865, 8151865, 8151865]},
+  {"group": "File workloads · 8 shared workers", "workload": "parquet-columns", "label": "Parquet · Two columns", "total": [217.045, 220.9, 700.549, 682.77], "first": [207.195, 211.508, 691.619, 674.019], "get": [1, 1, 1, 1], "bytes": [8151865, 8151865, 8151865, 8151865]},
+  {"group": "File workloads · 8 shared workers", "workload": "parquet-groups", "label": "Parquet · Columns and row groups", "total": [203.864, 199.999, 664.187, 662.257], "first": [201.126, 197.322, 661.542, 659.609], "get": [1, 1, 1, 1], "bytes": [8151865, 8151865, 8151865, 8151865]},
+  {"group": "File workloads · 8 shared workers", "workload": "hdf5-aligned", "label": "HDF5 · Aligned slice", "total": [220.285, 216.603, 1175.26, 682.599], "first": [213.205, 214.297, 688.048, 680.598], "get": [3, 1, 3, 1], "bytes": [23231226, 8388608, 23231226, 8388608]},
+  {"group": "File workloads · 8 shared workers", "workload": "hdf5-cross", "label": "HDF5 · Cross-chunk slice", "total": [236.278, 225.149, 1184.751, 695.134], "first": [232.337, 223.792, 698.876, 693.04], "get": [3, 1, 3, 1], "bytes": [23231226, 8388608, 23231226, 8388608]},
+  {"group": "File workloads · 8 shared workers", "workload": "hdf5-repeat", "label": "HDF5 · Repeated slice", "total": [231.602, 212.591, 1181.454, 699.595], "first": [228.529, 208.868, 686.853, 696.166], "get": [3, 1, 3, 1], "bytes": [23231226, 8388608, 23231226, 8388608]},
+  {"group": "File workloads · 8 shared workers", "workload": "pdf", "label": "PDF · Four page reads", "total": [222.694, 223.298, 385.768, 378.149], "first": [218.162, 218.562, 381.281, 373.796], "get": [1, 1, 1, 1], "bytes": [1066815, 1066815, 1066815, 1066815]},
+  {"group": "File workloads · 8 shared workers", "workload": "mp4-tail", "label": "MP4 · Index at end", "total": [128.099, 129.819, 252.215, 253.273], "first": [117.807, 119.587, 242.054, 243.348], "get": [1, 1, 1, 1], "bytes": [342340, 342340, 342340, 342340], "seek": [0.703, 0.682, 0.692, 0.665]},
+  {"group": "File workloads · 8 shared workers", "workload": "mp4-faststart", "label": "MP4 · Index at start", "total": [133.843, 139.472, 252.1, 252.301], "first": [123.204, 129.06, 241.747, 242.125], "get": [1, 1, 1, 1], "bytes": [342340, 342340, 342340, 342340], "seek": [0.736, 0.723, 0.683, 0.683]},
+  {"group": "File workloads · 8 shared workers", "workload": "jsonl", "label": "JSONL · Line-by-line parsing", "total": [164.682, 169.608, 455.245, 454.188], "first": [84.506, 81.787, 382.798, 383.609], "get": [1, 1, 1, 1], "bytes": [4194527, 4194527, 4194527, 4194527]},
+  {"group": "File workloads · 8 shared workers", "workload": "pcm", "label": "PCM · Random samples", "total": [85.79, 84.837, 381.419, 383.461], "first": [85.228, 84.286, 380.848, 382.882], "get": [1, 1, 1, 1], "bytes": [4194472, 4194472, 4194472, 4194472]},
+  {"group": "File workloads · 8 shared workers", "workload": "wav", "label": "WAV · Random samples", "total": [81.37, 82.105, 382.314, 383.053], "first": [80.635, 81.417, 381.59, 382.307], "get": [1, 1, 1, 1], "bytes": [4194516, 4194516, 4194516, 4194516]},
+  {"group": "File workloads · 8 shared workers", "workload": "pcm-hot", "label": "PCM · Repeated reads", "total": [80.381, 81.352, 384.581, 383.393], "first": [79.939, 80.909, 384.138, 382.964], "get": [1, 1, 1, 1], "bytes": [4194472, 4194472, 4194472, 4194472]},
+  {"group": "File workloads · 8 shared workers", "workload": "wav-hot", "label": "WAV · Repeated reads", "total": [80.067, 81.738, 383.267, 382.948], "first": [79.519, 81.201, 382.735, 382.394], "get": [1, 1, 1, 1], "bytes": [4194516, 4194516, 4194516, 4194516]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "open", "label": "Open only", "total": [79.831, 80.11, 385.288, 384.107], "first": [79.518, 79.839, 384.951, 383.805], "get": [1, 1, 1, 1], "bytes": [4194473, 4194473, 4194473, 4194473]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "zero", "label": "Zero-length read", "total": [82.704, 80.911, 382.196, 383.054], "first": [82.487, 80.665, 381.958, 382.839], "get": [1, 1, 1, 1], "bytes": [4194473, 4194473, 4194473, 4194473]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "head-byte", "label": "TXT · First byte", "total": [102.299, 84.265, 1061.611, 564.745], "first": [86.522, 83.85, 571.753, 564.398], "get": [5, 1, 5, 1], "bytes": [33554601, 8388608, 33554601, 8388608]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "tail", "label": "Last 4 KiB", "total": [84.985, 84.379, 381.696, 381.374], "first": [84.673, 84.127, 381.433, 381.065], "get": [1, 1, 1, 1], "bytes": [4194473, 4194473, 4194473, 4194473]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "random-sequential", "label": "Scan after random reads", "total": [84.705, 87.779, 386.797, 384.924], "first": [81.494, 84.514, 383.559, 381.762], "get": [1, 1, 1, 1], "bytes": [4194473, 4194473, 4194473, 4194473]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "sequential-small", "label": "Small sequential reads", "total": [87.304, 83.551, 382.717, 389.061], "first": [84.37, 80.757, 379.758, 386.354], "get": [1, 1, 1, 1], "bytes": [4194473, 4194473, 4194473, 4194473]},
+  {"group": "Reader diagnostics · 8 shared workers", "workload": "multi-reader", "label": "Interleaved reads from two handles", "total": [88.942, 87.162, 588.971, 589.975], "first": [88.472, 86.71, 588.396, 589.442], "get": [2, 2, 2, 2], "bytes": [8388946, 8388946, 8388946, 8388946]},
+  {"group": "Full TXT scan · Worker pool comparison", "workload": "txt", "label": "TXT · 1 dedicated worker", "total": [166.007, 173.08, 1826.298, 1785.842], "first": [81.569, 80.765, 568.768, 565.815], "get": [5, 5, 5, 5], "bytes": [33554601, 33554601, 33554601, 33554601]},
+  {"group": "Full TXT scan · Worker pool comparison", "workload": "txt", "label": "TXT · 8 shared workers (default)", "total": [168.739, 170.592, 1117.161, 1407.069], "first": [88.003, 81.024, 571.972, 568.046], "get": [5, 5, 5, 5], "bytes": [33554601, 33554601, 33554601, 33554601]}
+]
+</script>
+<script>
+  const measurements = JSON.parse(document.querySelector("#measurements").textContent);
+  const metric = document.querySelector("#metric");
+  const plot = document.querySelector("#plot");
+  const series = Array.from(document.querySelectorAll(".legend li"), item => item.textContent);
+  const metrics = {
+    total: {title: "Total time", unit: "ms", digits: 1},
+    first: {title: "Time to first result", unit: "ms", digits: 1},
+    get: {title: "GET requests", unit: "requests", digits: 0},
+    bytes: {title: "Data downloaded", unit: "MiB", digits: 2},
+    seek: {title: "MP4 first seek time", unit: "ms", digits: 3}
+  };
+
+  function draw() {
+    const key = metric.value;
+    const {title, unit, digits} = metrics[key];
+    const rows = measurements.filter(row => row[key]);
+    const divisor = key === "bytes" ? 1024 ** 2 : 1;
+    const largest = Math.max(...rows.flatMap(row => row[key])) / divisor;
+    const step = 10 ** Math.floor(Math.log10(largest)) / 2;
+    const ceiling = Math.ceil(largest / step) * step;
+    const format = new Intl.NumberFormat("en-US", {
+      useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits
+    });
+    document.querySelector("#chart-title").textContent = title;
+    document.querySelector("#scale").textContent =
+      `Median of 3 trials · Shared scale 0–${ceiling.toLocaleString("en-US")} ${unit}`;
+    plot.replaceChildren();
+    let previousGroup;
+    let queries;
+    for (const row of rows) {
+      if (row.group !== previousGroup) {
+        previousGroup = row.group;
+        const heading = document.createElement("h3");
+        heading.textContent = row.group;
+        queries = document.createElement("ul");
+        queries.className = "queries";
+        plot.append(heading, queries);
+      }
+      const query = document.createElement("li");
+      query.className = "query";
+      const bars = document.createElement("div");
+      bars.className = "bars";
+      for (const [index, value] of row[key].entries()) {
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.style.height = `${100 * (value / divisor) / ceiling}%`;
+        const number = document.createElement("span");
+        number.className = "value";
+        number.textContent = format.format(value / divisor);
+        const valueUnit = key === "get" && value === 1 ? "request" : unit;
+        const description = `${row.label}, ${series[index]}, ${number.textContent} ${valueUnit}`;
+        bar.setAttribute("role", "img");
+        bar.setAttribute("aria-label", description);
+        bar.title = key === "bytes" ? `${description} (${value.toLocaleString("en-US")} B)` : description;
+        bar.append(number);
+        bars.append(bar);
+      }
+      const label = document.createElement("span");
+      label.className = "query-name";
+      label.textContent = row.label;
+      label.title = row.workload;
+      query.append(bars, label);
+      queries.append(query);
+    }
+  }
+  metric.addEventListener("change", draw);
+  draw();
+</script>
+</body>
+</html>

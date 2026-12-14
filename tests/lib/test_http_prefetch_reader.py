@@ -6,7 +6,6 @@ from io import BytesIO
 import pytest
 import requests
 
-from megfile.config import READER_BLOCK_SIZE
 from megfile.errors import UnsupportedError
 from megfile.lib.http_prefetch_reader import HttpPrefetchReader
 
@@ -33,7 +32,7 @@ class FakeResponse:
     @property
     def headers(self):
         return {
-            "Content-Length": len(self._content),
+            "Content-Length": str(len(self._content)),
             "Content-Type": "text/html",
             "Last-Modified": "Wed, 24 Nov 2021 07:18:41 GMT",
             "Accept-Ranges": "bytes",
@@ -282,17 +281,17 @@ def test_http_prefetch_reader_backward_seek_and_the_target_in_remains(
 
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
         reader.seek(3)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [3, 2, 1]
+        assert set(reader._cached_blocks) == {3, 2, 1}
 
         reader.seek(1)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
 
 def test_http_prefetch_reader_max_buffer_size_eq_0(http_patch, mocker):
@@ -355,9 +354,6 @@ def test_http_prefetch_reader_block_forward_eq_0(http_patch, mocker):
 
 
 def test_http_prefetch_reader_backward_block_forward_eq_1(http_patch, mocker):
-    class FakeHistory:
-        read_count = 1
-
     with HttpPrefetchReader(
         URL,
         content_size=CONTENT_SIZE,
@@ -367,14 +363,13 @@ def test_http_prefetch_reader_backward_block_forward_eq_1(http_patch, mocker):
         block_forward=1,
     ) as reader:
         assert reader.read(6) == b"block0"
-        assert reader._cached_blocks == [0, 2, 1]
+        assert set(reader._cached_blocks) == {0, 2, 1}
 
-        reader._seek_history = [FakeHistory()]
         assert reader.read(7) == b" block1"
-        assert reader._cached_blocks == [3, 5, 4]
+        assert set(reader._cached_blocks) == {3, 5, 4}
 
         assert reader.read(7) == b" block2"
-        assert reader._cached_blocks == [5, 7, 6]
+        assert set(reader._cached_blocks) == {5, 7, 6}
 
 
 def test_http_prefetch_reader_backward_seek_and_the_target_out_of_remains(http_patch):
@@ -394,17 +389,17 @@ def test_http_prefetch_reader_backward_seek_and_the_target_out_of_remains(http_p
 
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
         reader.seek(10)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [5, 4, 3]
+        assert set(reader._cached_blocks) == {5, 4, 3}
 
         reader.seek(0)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
 
 def test_http_prefetch_reader_seek_and_the_target_in_buffer(http_patch, mocker):
@@ -424,22 +419,22 @@ def test_http_prefetch_reader_seek_and_the_target_in_buffer(http_patch, mocker):
 
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
         reader.seek(1)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
         reader.seek(5)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [3, 2, 1]
+        assert set(reader._cached_blocks) == {3, 2, 1}
 
         reader.seek(10)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [5, 4, 3]
+        assert set(reader._cached_blocks) == {5, 4, 3}
 
 
 def test_http_prefetch_reader_seek_and_the_target_out_of_buffer(http_patch):
@@ -459,12 +454,12 @@ def test_http_prefetch_reader_seek_and_the_target_out_of_buffer(http_patch):
 
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [2, 1, 0]
+        assert set(reader._cached_blocks) == {2, 1, 0}
 
         reader.seek(10)
         reader._buffer
         sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [5, 4, 3]
+        assert set(reader._cached_blocks) == {5, 4, 3}
 
 
 def test_http_prefetch_reader_read_with_forward_seek(http_patch):
@@ -545,25 +540,6 @@ def test_http_prefetch_reader_readinto(http_patch):
 
     with pytest.raises(IOError):
         reader.readinto(bytearray(b"test"))
-
-
-def test_http_prefetch_reader_seek_history(http_patch):
-    with HttpPrefetchReader(
-        URL, content_size=CONTENT_SIZE, max_buffer_size=3 * READER_BLOCK_SIZE
-    ) as reader:
-        reader._seek_buffer(2)
-        history = reader._seek_history[0]
-        assert history.seek_count == 1
-        reader._seek_buffer(2)
-        assert history.seek_count == 2
-        history.seek_count = reader._block_capacity * 2 + 1
-        reader._seek_buffer(2)
-        for item in reader._seek_history:
-            assert item is not history
-
-        reader._seek_buffer(1)
-        for item in reader._seek_history:
-            assert item.seek_index != 2
 
 
 def test_http_prefetch_reader_no_buffer(http_patch):

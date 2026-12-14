@@ -179,26 +179,26 @@ class HttpPath(URIPath):
         block_size: int = READER_BLOCK_SIZE,
         **kwargs,
     ) -> Union[BufferedReader, HttpPrefetchReader]:
-        """Open a BytesIO to read binary data of given http(s) url
+        """Open an HTTP or HTTPS response for reading.
 
-        .. note ::
+        The reader uses range requests when the server advertises byte ranges,
+        the content spans at least two full blocks and no content encoding is
+        present. Otherwise it streams the response without block prefetching.
 
-            Essentially, it reads data of http(s) url to memory by requests,
-            and then return BytesIO to user.
-
-        :param mode: Only supports 'r' or 'rb' mode now
-        :param encoding: encoding is the name of the encoding used to decode or encode
-            the file. This should only be used in text mode.
-        :param errors: errors is an optional string that specifies how encoding and
-            decoding errors are to be handled—this cannot be used in binary mode.
-        :param max_workers: Max download thread number, `None` by default,
-            will use global thread pool with 8 threads.
-        :param max_buffer_size: Max cached buffer size in memory, 128MB by default.
-            Set to `0` will disable cache.
-        :param block_forward: How many blocks of data cached from offset position
-        :param block_size: Size of single block, 8MB by default. Each block will
-            be uploaded or downloaded by single thread.
-        :return: A file-like object with http(s) data
+        :param mode: Text (``r``) or binary (``rb``) read mode.
+        :param encoding: Text encoding for text mode.
+        :param errors: Error handling policy for text mode.
+        :param max_workers: Private download thread count. The default ``None``
+            uses the shared thread pool.
+        :param block_size: Size of each download block in bytes (default 8 MiB).
+        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).
+            Zero disables caching and read-ahead.
+        :param block_forward: Number of blocks to prefetch beyond the current block.
+            With ``None`` (default), the window starts at zero, grows as sequential
+            reads cross block boundaries and resets to zero on a seek outside it.
+            A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+        :returns: A file-like object in the requested mode.
+        :raises ValueError: If the mode is unsupported or the window is too large.
         """
         if mode not in ("rb",):
             raise ValueError("unacceptable mode: %r" % mode)

@@ -1,23 +1,23 @@
 import os
 import time
+from concurrent.futures import Future
+from io import BytesIO
+from unittest.mock import Mock
 
 import pytest
+from botocore.client import BaseClient
+from pytest_mock import MockerFixture
 
-from megfile.lib import s3_share_cache_reader
+from megfile import smart_open
 from megfile.lib.s3_share_cache_reader import (
+    BlockRange,
     S3ShareCacheReader,
+    ShareCacheFutureManager,
 )
-from megfile.utils import thread_local
 from tests.test_s3 import s3_empty_client  # noqa: F401
 
 BUCKET = "bucket"
 KEY = "key"
-
-
-def setup_function():
-    s3_share_cache_reader.max_buffer_cache_size = 128 * 2**20
-    if "S3ShareCacheReader.lru" in thread_local:
-        del thread_local["S3ShareCacheReader.lru"]
 
 
 @pytest.fixture
@@ -145,15 +145,15 @@ def test_s3_share_cache_reader_read_readline_mix_multiple_reader(s3_empty_client
     reader2.close()
 
 
-def test_s3_share_cache_reader_fetch(client, mocker):
+def test_s3_share_cache_reader_fetch(client: BaseClient, mocker: MockerFixture) -> None:
+    """只有实际读取才会启动前向预取。"""
     get_object_func = mocker.spy(client, "get_object")
-    s3_share_cache_reader.max_buffer_cache_size = 4 * 7
     with S3ShareCacheReader(
         BUCKET, KEY, s3_client=client, max_workers=2, block_size=7, block_forward=2
     ) as reader:
-        # 打开 reader, _executor 已经开始执行
-        # 在下载了两个 block 后阻塞地等待 _downloading 事件
-        reader.read(0)
+        assert reader.read(0) == b""
+        assert get_object_func.call_count == 1
+        assert reader.read(1) == b"b"
         sleep_until_downloaded(reader)
         get_object_func.assert_any_call(Bucket=BUCKET, Key=KEY, Range="bytes=0-6")
         get_object_func.assert_any_call(Bucket=BUCKET, Key=KEY, Range="bytes=7-13")
@@ -165,7 +165,7 @@ def test_s3_share_cache_reader_fetch(client, mocker):
         # 以下三次 read 不会引起 _executor 启动
         reader.read(0)
         sleep_until_downloaded(reader)
-        reader.read(7)
+        reader.read(6)
         sleep_until_downloaded(reader)
         # get_object_func.assert_not_called() in Python 3.6+
         assert get_object_func.call_count == 0
@@ -238,147 +238,30 @@ def test_s3_share_cache_reader_seek(client):
         reader.seek(1, os.SEEK_END)
 
 
-def test_s3_share_cache_reader_backward_seek_and_the_target_in_remains(client, mocker):
-    """目标 offset 在 remains 中 重置 remains 位置"""
-    s3_share_cache_reader.DEFAULT_BLOCK_CAPACITY = 3
+@pytest.mark.parametrize("offsets", [(0, 3, 1), (0, 10, 0), (0, 1, 5, 10)])
+def test_shared_cache_seek_window(client: BaseClient, offsets: tuple[int, ...]) -> None:
+    """块内、块外及回跳后，缓存只容纳当前三个块。"""
     with S3ShareCacheReader(
-        BUCKET, KEY, s3_client=client, max_workers=2, block_size=3, block_forward=2
+        BUCKET,
+        KEY,
+        s3_client=client,
+        block_size=3,
+        max_buffer_size=9,
+        max_workers=1,
+        block_forward=2,
     ) as reader:
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-        reader.seek(3)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 3),
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-        ]
-
-        reader.seek(1)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-
-def test_s3_share_cache_reader_backward_seek_and_the_target_out_of_remains(
-    client, mocker
-):
-    """
-    目标 offset 在 buffer 外, 停止现有 future, 丢弃当前 buffer,
-    以目标 offset 作为新的起点启动新的 future
-    """
-    s3_share_cache_reader.DEFAULT_BLOCK_CAPACITY = 3
-    with S3ShareCacheReader(
-        BUCKET, KEY, s3_client=client, max_workers=2, block_size=3, block_forward=2
-    ) as reader:  # buffer 最大为 6B
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-        reader.seek(10)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 5),
-            ("s3://bucket/key", 4),
-            ("s3://bucket/key", 3),
-        ]
-
-        reader.seek(0)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-
-def test_s3_share_cache_reader_seek_and_the_target_in_buffer(client, mocker):
-    """
-    目标 offset 在 buffer 中, 丢弃目标 block 之前的全部 block,
-    必要时截断目标 block 的前半部分
-    """
-    s3_share_cache_reader.DEFAULT_BLOCK_CAPACITY = 3
-    with S3ShareCacheReader(
-        BUCKET, KEY, s3_client=client, max_workers=3, block_size=3, block_forward=2
-    ) as reader:  # buffer 最长为 9B
-        sleep_until_downloaded(reader)
-        reader.read(0)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-        reader.seek(1)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-        reader.seek(5)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 3),
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-        ]
-
-        reader.seek(10)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 5),
-            ("s3://bucket/key", 4),
-            ("s3://bucket/key", 3),
-        ]
-
-
-def test_s3_share_cache_reader_seek_and_the_target_out_of_buffer(client, mocker):
-    """
-    目标 offset 在 buffer 外, 停止现有 future, 丢弃当前 buffer,
-    以目标 offset 作为新的起点启动新的 future
-    """
-    s3_share_cache_reader.DEFAULT_BLOCK_CAPACITY = 3
-    with S3ShareCacheReader(
-        BUCKET, KEY, s3_client=client, max_workers=2, block_size=3, block_forward=2
-    ) as reader:  # buffer 最大为 6B
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 2),
-            ("s3://bucket/key", 1),
-            ("s3://bucket/key", 0),
-        ]
-
-        reader.seek(10)
-        reader.read(0)
-        sleep_until_downloaded(reader)
-        assert reader._cached_blocks == [
-            ("s3://bucket/key", 5),
-            ("s3://bucket/key", 4),
-            ("s3://bucket/key", 3),
-        ]
+        for offset in offsets:
+            reader.seek(offset)
+            assert (
+                reader.read(1) == b"block0 block1 block2 block3 "[offset : offset + 1]
+            )
+            sleep_until_downloaded(reader)
+            start = (offset // 3) * 3
+            assert {key.start for key in reader._cached_blocks} == {
+                start,
+                start + 3,
+                start + 6,
+            }
 
 
 def test_s3_share_cache_reader_read_with_forward_seek(client):
@@ -466,3 +349,270 @@ def test_s3_share_cache_reader_read_large_amount_of_files(s3_empty_client):
 
     for reader in readers:
         assert reader.read() == b""
+
+
+def test_shared_handles_reuse_bytes_with_separate_cursors(
+    client: BaseClient, mocker: MockerFixture
+) -> None:
+    """两个句柄交错读取同一区间时共享 GET，同时保持独立位置。"""
+    get = mocker.spy(client, "get_object")
+    options = {"share_cache_key": "cursors", "block_size": 7, "block_forward": 1}
+    with (
+        smart_open("s3://bucket/key", "rb", **options) as a,
+        smart_open("s3://bucket/key", "rb", **options) as b,
+    ):
+        assert a.read(1) == b"b"
+        assert b.read(2) == b"bl"
+        assert a.read(1) == b"l"
+        a.seek(7)
+        b.seek(7)
+        assert a.read(2) == b"bl"
+        a.close()
+        assert b.read(7) == b"block1 "
+        assert [c.kwargs["Range"] for c in get.call_args_list].count("bytes=7-13") == 1
+
+
+def test_shared_handles_isolate_versions_and_block_sizes(client: BaseClient) -> None:
+    """同键改写和不同块宽均与缓存里的旧区间区分。"""
+    path = "s3://bucket/key"
+    content = bytes(range(64))
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    options = {"share_cache_key": "versions", "block_forward": 1}
+    with (
+        smart_open(path, "rb", block_size=4, **options) as a,
+        smart_open(path, "rb", block_size=8, **options) as b,
+    ):
+        a.seek(4)
+        assert a.read(1) == b"\x04"
+        b.seek(8)
+        assert b.read(1) == b"\x08"
+        sleep_until_downloaded(a)
+        client.put_object(Bucket=BUCKET, Key=KEY, Body=b"x" * len(content))
+        with smart_open(path, "rb", block_size=4, **options) as updated:
+            updated.seek(4)
+            assert updated.read(1) == b"x"
+
+
+@pytest.mark.parametrize("same_client", [False, True])
+def test_shared_ranges_without_common_source_or_version(same_client: bool) -> None:
+    """分离不同客户端和缺少 ETag 的句柄。"""
+
+    def make_client(content: bytes) -> Mock:
+        def fetch(*, Bucket: str, Key: str, Range: str) -> dict:
+            start, end = map(int, Range[6:].split("-"))
+            response = {
+                "ContentRange": f"bytes {start}-{end}/{len(content)}",
+                "Body": BytesIO(content[start : end + 1]),
+            }
+            if not same_client:
+                response["ETag"] = '"same"'
+            return response
+
+        client = Mock()
+        client.get_object.side_effect = fetch
+        return client
+
+    first = make_client(b"abcdefgh")
+    second = make_client(b"ABCDEFGH")
+    options = {"block_size": 4, "block_forward": 1}
+    with S3ShareCacheReader(BUCKET, KEY, s3_client=first, **options) as a:
+        assert a.read(5) == b"abcde"
+        if same_client:
+            first.get_object.side_effect = second.get_object.side_effect
+            second = first
+        with S3ShareCacheReader(BUCKET, KEY, s3_client=second, **options) as b:
+            b.seek(4)
+            assert b.read(1) == b"E"
+
+
+def test_shared_budget_entry_points(client: BaseClient, mocker: MockerFixture) -> None:
+    """显式传入的预算限制可提交范围，零预算直读。"""
+    from megfile.s3_path import s3_share_cache_open
+
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=bytes(range(128)))
+    get = mocker.spy(client, "get_object")
+    for opener, kwargs in [
+        (smart_open, {"share_cache_key": "budget"}),
+        (s3_share_cache_open, {"cache_key": "budget"}),
+    ]:
+        with opener(
+            "s3://bucket/key",
+            "rb",
+            block_size=4,
+            max_buffer_size=8,
+            block_forward=1,
+            **kwargs,
+        ) as reader:
+            assert reader.read(1) == b"\x00"
+            sleep_until_downloaded(reader)
+            assert get.call_count == 2
+            assert len(reader._cached_blocks) == 2
+        get.reset_mock()
+        with opener(
+            "s3://bucket/key", "rb", block_size=4, max_buffer_size=0, **kwargs
+        ) as reader:
+            reader.seek(40)
+            assert reader.read(1) == b"("
+            assert reader._cached_blocks == []
+            get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=40-40")
+        get.reset_mock()
+
+
+def test_shared_group_bounds_mixed_sizes(client: BaseClient) -> None:
+    """同一预算内多个块宽的句柄共享实际区间字节上限。"""
+    options = {"max_buffer_size": 12, "block_forward": 1}
+    with (
+        S3ShareCacheReader(BUCKET, KEY, s3_client=client, block_size=4, **options) as a,
+        S3ShareCacheReader(BUCKET, KEY, s3_client=client, block_size=6, **options) as b,
+    ):
+        assert a._futures is b._futures
+        for reader in (a, b, a, b):
+            reader.seek(12)
+            assert reader.read(1) == b"1"
+            assert sum(key.stop - key.start for key in reader._cached_blocks) <= 12
+
+
+def test_running_shared_range_retains_its_reservation_until_finished() -> None:
+    """最后一个句柄关闭时，仍在下载的字节会继续占用共享预算。"""
+    manager = ShareCacheFutureManager(8)
+    source = (1, "old", "v1")
+    other = (1, "other", "v1")
+    manager.register(source)
+    manager.register(other)
+    running = Future()
+    running.set_running_or_notify_cancel()
+    queued = Future()
+    assert (
+        manager.acquire(BlockRange(source, 0, 4), lambda: running, required=True)
+        is running
+    )
+    assert (
+        manager.acquire(BlockRange(source, 4, 8), lambda: queued, required=False)
+        is queued
+    )
+
+    submit = Mock(return_value=Future())
+    wanted = BlockRange(other, 0, 8)
+    assert manager.acquire(wanted, submit, required=False) is None
+    manager.unregister(source)
+    assert queued.cancelled()
+    assert manager.acquire(wanted, submit, required=False) is None
+    submit.assert_not_called()
+    running.set_result(b"abcd")
+    assert manager.acquire(wanted, submit, required=False) is submit.return_value
+    submit.assert_called_once_with()
+    manager.unregister(other)
+    assert not manager
+
+
+def test_full_first_response_fits_one_shared_block() -> None:
+    """Cache only block zero when opening yields the complete body."""
+    client = Mock()
+    client.get_object.side_effect = [
+        {"ContentLength": 8, "Body": BytesIO(b"abcdefgh")},
+        {"ContentRange": "bytes 4-7/8", "Body": BytesIO(b"efgh")},
+    ]
+    with S3ShareCacheReader(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=4
+    ) as reader:
+        assert reader.read() == b"abcdefgh"
+    assert client.get_object.call_args.kwargs["Range"] == "bytes=4-7"
+
+
+@pytest.mark.parametrize(
+    ("method", "start"), [("read", 0), ("readinto", 1), ("readline", 2)]
+)
+def test_retry_after_shared_block_failure(
+    client: BaseClient, mocker: MockerFixture, method: str, start: int
+) -> None:
+    """跨块读取失败后，重试应从原来的块内偏移开始。
+
+    :param client: 含测试对象的 S3 客户端。
+    :param mocker: 模拟第二块下载失败。
+    :param method: 本次测试的读取方法。
+    :param start: 首块中的读取起点。
+    """
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    options = {"block_size": 4, "max_buffer_size": 4}
+    with S3ShareCacheReader(BUCKET, KEY, s3_client=client, **options) as reader:
+        reader.seek(start)
+
+        def read_eight() -> bytes:
+            """调用被测方法并返回读取的字节。"""
+            if method == "readinto":
+                buffer = bytearray(8)
+                assert reader.readinto(buffer) == 8
+                return bytes(buffer)
+            return getattr(reader, method)(8)
+
+        failed = mocker.patch.object(
+            reader, "_fetch_buffer", side_effect=OSError("transient error")
+        )
+        with pytest.raises(OSError, match="transient error"):
+            read_eight()
+        assert reader.tell() == start
+        mocker.stop(failed)
+
+        # 另一个句柄的首块会淘汰失败的第二块。
+        with S3ShareCacheReader(BUCKET, KEY, s3_client=client, **options) as peer:
+            assert peer.read(1) == b"b"
+        if start == 0:
+            reader.seek(0)
+        assert read_eight() == b"block0 block1 "[start : start + 8]
+        assert reader.tell() == start + 8
+
+
+def test_new_reader_recovers_failed_first_block(
+    client: BaseClient, mocker: MockerFixture
+) -> None:
+    """新句柄应当复用成功下载的首块，避免传播旧句柄的临时异常。
+
+    :param client: 含测试对象的 S3 客户端。
+    :param mocker: 模拟重新下载首块失败并记录请求。
+    """
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    options = {"block_size": 4, "max_buffer_size": 4}
+    with S3ShareCacheReader(BUCKET, KEY, s3_client=client, **options) as reader:
+        assert reader.read(5) == b"block"
+        reader.seek(0)
+        failed = mocker.patch.object(
+            reader, "_fetch_buffer", side_effect=OSError("transient error")
+        )
+        with pytest.raises(OSError, match="transient error"):
+            reader.readline(1)
+        mocker.stop(failed)
+
+        get = mocker.spy(client, "get_object")
+        with S3ShareCacheReader(BUCKET, KEY, s3_client=client, **options) as peer:
+            assert peer.read(1) == reader.read(1) == b"b"
+            get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=0-3")
+            assert peer._futures._reserved == 4
+
+
+@pytest.mark.parametrize("consumed", [1, 4])
+def test_evicted_shared_block_is_released(
+    client: BaseClient, mocker: MockerFixture, consumed: int
+) -> None:
+    """共享块被淘汰后，句柄应当按游标重新取块，不应保留整块数据。
+
+    :param client: 含测试对象的 S3 客户端。
+    :param mocker: 记录实际下载区间。
+    :param consumed: 淘汰前已消费的字节数。
+    """
+    from weakref import ref
+
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    client.put_object(Bucket=BUCKET, Key="other", Body=b"12345678")
+    options = {"block_size": 4, "max_buffer_size": 4}
+    with S3ShareCacheReader(BUCKET, KEY, s3_client=client, **options) as reader:
+        cursor = ref(reader._buffer)
+        assert reader.read(consumed) == b"bloc"[:consumed]
+        with S3ShareCacheReader(BUCKET, "other", s3_client=client, **options) as peer:
+            assert peer.read(1) == b"1"
+            assert cursor() is None
+            get = mocker.spy(client, "get_object")
+            assert reader.read(1) == b"block"[consumed : consumed + 1]
+            expected = "bytes=0-3" if consumed == 1 else "bytes=4-7"
+            get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range=expected)
+            assert reader.tell() == consumed + 1
+            assert peer.read(1) == b"2"
