@@ -203,6 +203,19 @@ def test_s3_share_cache_reader_fetch(client: BaseClient, mocker: MockerFixture) 
         assert reader._is_alive
 
 
+def test_missing_demand_future(client: BaseClient, mocker: MockerFixture) -> None:
+    """当前块缺少下载任务时，读取应明确报错并保留原来的位置。
+
+    :param client: 含测试对象的 S3 客户端。
+    :param mocker: 模拟缓存未返回当前块的下载任务。
+    """
+    with S3ShareCacheReader(BUCKET, KEY, s3_client=client) as reader:
+        mocker.patch.object(reader._futures, "acquire", return_value=None)
+        with pytest.raises(RuntimeError, match="Missing download future for block 0"):
+            reader.read(1)
+        assert reader.tell() == 0
+
+
 def test_s3_share_cache_reader_close(client):
     reader = S3ShareCacheReader(BUCKET, KEY, s3_client=client)
     reader.close()

@@ -147,8 +147,9 @@ class S3ShareCacheReader(S3PrefetchReader):
     :param cache_key: Name of the cache group within the current thread.
     :param block_size: Size of each block in bytes.
     :param max_buffer_size: Shared byte budget. Zero disables caching.
-    :param block_forward: Use ``None`` for automatic read-ahead, a positive
-        integer for a fixed number of blocks ahead or ``0`` for no read-ahead.
+    :param block_forward: Use ``None`` for automatic read-ahead or ``0`` to disable it.
+        For sequential scans, pass a positive integer such as ``block_forward=8``
+        to skip gradual growth and use a fixed window from the first read.
     :param max_workers: Private download thread count, or ``None`` for a shared pool.
     :param max_retries: Retry limit for transient request failures.
     :param profile_name: Optional profile name included in the object URL.
@@ -178,7 +179,9 @@ class S3ShareCacheReader(S3PrefetchReader):
         :param block_forward: Number of blocks to prefetch beyond the current block.
             With ``None`` (default), the window starts at zero, grows as sequential
             reads cross block boundaries and resets to zero on a seek outside it.
-            A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
         """
         self._cache_key = cache_key
         self._byte_limit = max(block_size, max_buffer_size)
@@ -261,10 +264,17 @@ class S3ShareCacheReader(S3PrefetchReader):
         )
 
     def _fetch_future_result(self, index: int) -> BytesIO:
-        """Give this reader its own cursor over the immutable demand block."""
+        """Give this reader its own cursor over the immutable demand block.
+
+        :param index: Logical index of the requested block.
+        :raises RuntimeError: If the requested block has no download future.
+        """
         future = self._demand_future
+        if future is None:
+            raise RuntimeError(
+                f"Missing download future for block {index} of {self.name!r}"
+            )
         self._demand_future = None
-        assert future is not None
         return BytesIO(future.result())
 
     def _cleanup_futures(self) -> None:

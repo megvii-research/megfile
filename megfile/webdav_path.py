@@ -860,7 +860,9 @@ class WebdavPath(URIPath):
         :param block_forward: Number of blocks to prefetch beyond the current block.
             With ``None`` (default), the window starts at zero, grows as sequential
             reads cross block boundaries and resets to zero on a seek outside it.
-            A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
         :param atomic: Abort pending writes if the context exits with an exception.
         :returns: A file-like object in the requested mode.
         :raises ValueError: If the mode is unsupported or the window is too large.

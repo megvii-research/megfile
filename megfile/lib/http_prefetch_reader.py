@@ -34,7 +34,9 @@ class HttpPrefetchReader(BasePrefetchReader):
     :param block_forward: Number of blocks to prefetch beyond the current block.
         With ``None`` (default), the window starts at zero, grows as sequential
         reads cross block boundaries and resets to zero on a seek outside it.
-        A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
     :param max_workers: Private download thread count. The default ``None``
         uses the shared thread pool.
     :param max_retries: Retry limit for transient request failures.

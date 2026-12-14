@@ -735,9 +735,11 @@ def smart_open(
         for S3, HTTP(S), HDFS and WebDAV readers that support prefetching.
         With ``None`` (default), the window starts at zero, grows as sequential
         reads cross block boundaries (1, 2, 4, ...), and resets to zero when
-        a seek leaves the window. A positive integer fixes the window size
-        and must be less than the cache capacity in blocks. Set ``0`` to
-        disable read-ahead.
+        a seek leaves the window. If you know you will read sequentially,
+        pass a positive integer to skip gradual growth and use a fixed window
+        from the first read. With the default eight workers, try ``block_forward=8``.
+        The cache must then hold the current block and eight blocks ahead
+        (at least 72 MiB with 8 MiB blocks). Set ``0`` to disable read-ahead.
     :param block_size: Transfer block size in bytes. Prefetch readers default
         to 8 MiB per block.
     :param share_cache_key: Optional S3 cache group. Readers in the same thread

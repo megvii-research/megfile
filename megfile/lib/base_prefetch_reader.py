@@ -50,8 +50,9 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             With ``None`` (default), the window starts at zero, grows to one and
             then doubles on each sequential block crossing, up to the cache
             capacity minus one. Seeking outside the window resets it to zero.
-            A positive integer fixes the window size. Set ``0`` to disable
-            read-ahead.
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
         :param max_retries: Retry limit for backends that support retries.
         :param max_workers: Number of private download threads. Use ``None`` to
             share a pool with other readers of the same class in this process.

@@ -973,8 +973,9 @@ def s3_prefetch_open(
 
     By default, opening fetches the first block. Read-ahead starts at zero,
     grows as sequential reads cross block boundaries and resets when a seek
-    leaves the window. To set ``block_forward`` or ``max_buffer_size`` explicitly,
-    use :func:`s3_buffered_open`.
+    leaves the window. For a sequential scan, use :func:`s3_buffered_open`
+    with ``block_forward=8``, for example, to skip gradual growth and use a
+    fixed window on the first read. That opener also accepts ``max_buffer_size``.
 
     :param s3_url: S3 URL of the object to read.
     :param mode: Binary (``rb``) or text (``r``) mode.
@@ -1045,7 +1046,9 @@ def s3_share_cache_open(
     :param block_forward: Number of blocks to prefetch beyond the current block.
         With ``None`` (default), the window starts at zero, grows as sequential
         reads cross block boundaries and resets to zero on a seek outside it.
-        A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
     :returns: A binary reader or its text wrapper. Close it after use.
     :raises ValueError: If the mode is unsupported or the window is too large.
     :raises S3FileNotFoundError: If the object does not exist.
@@ -1225,7 +1228,9 @@ def s3_buffered_open(
     :param block_forward: Number of blocks to prefetch beyond the current block.
         With ``None`` (default), the window starts at zero, grows as sequential
         reads cross block boundaries and resets to zero on a seek outside it.
-        A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
     :param share_cache_key: Share cached ranges with readers in the same thread
         using this key and byte budget. The default ``None`` keeps a private cache.
     :param buffered: Wrap the handle in an additional Python I/O buffer.
@@ -2777,7 +2782,9 @@ class S3Path(URIPath):
         :param block_forward: Number of blocks to prefetch beyond the current block.
             With ``None`` (default), the window starts at zero, grows as sequential
             reads cross block boundaries and resets to zero on a seek outside it.
-            A positive integer fixes the window size. Set ``0`` to disable read-ahead.
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
         :param share_cache_key: Optional cache group for readers in the same thread.
         :returns: The file-like object returned by the opener.
         """
