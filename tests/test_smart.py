@@ -1,6 +1,7 @@
 import os
 from io import BytesIO, StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mock import patch
@@ -379,10 +380,13 @@ def test_smart_sync(mocker):
     smart.smart_sync("folder", "dst", followlinks=True)
     assert smart_copy.call_count == 2
     smart_copy.assert_any_call(
-        "folder/fileA", "dst/fileA", callback=None, followlinks=True
+        "folder/fileA", os.path.normpath("dst/fileA"), callback=None, followlinks=True
     )
     smart_copy.assert_any_call(
-        "folder/folderA/fileB", "dst/folderA/fileB", callback=None, followlinks=True
+        "folder/folderA/fileB",
+        os.path.normpath("dst/folderA/fileB"),
+        callback=None,
+        followlinks=True,
     )
     smart_copy.reset_mock()
 
@@ -396,26 +400,34 @@ def test_smart_sync(mocker):
     smart.smart_sync("a", "dst", followlinks=True)
     assert smart_copy.call_count == 3
     smart_copy.assert_any_call("a", "dst", callback=None, followlinks=True)
-    smart_copy.assert_any_call("a/b/c", "dst/b/c", callback=None, followlinks=True)
-    smart_copy.assert_any_call("a/d", "dst/d", callback=None, followlinks=True)
+    smart_copy.assert_any_call(
+        "a/b/c", os.path.normpath("dst/b/c"), callback=None, followlinks=True
+    )
+    smart_copy.assert_any_call(
+        "a/d", os.path.normpath("dst/d"), callback=None, followlinks=True
+    )
 
     with pytest.raises(FileNotFoundError):
         smart.smart_sync("not_exists", "dst")
 
 
-def test_smart_sync_with_progress(mocker, fs):
+def test_smart_sync_with_progress(tmp_path: Path) -> None:
+    """Report the source filename and byte count during a local sync."""
+    source = tmp_path / "test"
+    destination = tmp_path / "test1"
     with pytest.raises(FileNotFoundError):
-        smart.smart_sync_with_progress("not_exists", "dst")
+        smart.smart_sync_with_progress(tmp_path / "not_exists", destination)
 
-    os.makedirs("/test")
-    with open("/test/a", "w") as f:
-        f.write("123")
+    source.mkdir()
+    (source / "a").write_bytes(b"123")
 
-    def callback(path, length):
-        assert path == "/test/a"
-        assert length == 3
+    updates = []
 
-    smart.smart_sync_with_progress("/test", "/test1", callback=callback)
+    def callback(path: str, length: int) -> None:
+        updates.append((path, length))
+
+    smart.smart_sync_with_progress(source, destination, callback=callback)
+    assert updates == [(str(source / "a"), 3)]
 
 
 def test_smart_sync_overwrite(fs):
@@ -438,29 +450,32 @@ def test_smart_sync_overwrite(fs):
         assert f.read() == "test"
 
 
-def test_smart_sync_file(s3_empty_client, fs):
-    smart.smart_makedirs("/A")
-    smart.smart_touch("/A/file")
+def test_smart_sync_file(s3_empty_client: Any, tmp_path: Path) -> None:
+    """Sync a local file and its containing directory to S3."""
+    source = tmp_path / "A"
+    file = source / "file"
+    smart.smart_makedirs(source)
+    smart.smart_touch(file)
 
-    smart.smart_sync("/A/file", "s3://bucket/A/file")
+    smart.smart_sync(file, "s3://bucket/A/file")
     assert smart.smart_exists("s3://bucket/A/file") is True
 
     with patch("megfile.smart.smart_copy") as smart_copy:
-        file_stat = os.stat("/A/file")
-        os.utime("/A/file", (file_stat.st_atime, file_stat.st_mtime - 1))
-        smart.smart_sync("/A", "s3://bucket/A")
+        file_stat = file.stat()
+        os.utime(file, (file_stat.st_atime, file_stat.st_mtime - 1))
+        smart.smart_sync(source, "s3://bucket/A")
         assert smart_copy.call_count == 0
 
     with patch("megfile.smart.smart_copy") as smart_copy:
-        file_stat = os.stat("/A/file")
-        os.utime("/A/file", (file_stat.st_atime, file_stat.st_mtime - 1))
-        smart.smart_sync("/A", "s3://bucket/A", force=True)
+        file_stat = file.stat()
+        os.utime(file, (file_stat.st_atime, file_stat.st_mtime - 1))
+        smart.smart_sync(source, "s3://bucket/A", force=True)
         assert smart_copy.call_count == 1
 
     patch_dict = {}
 
     with patch("megfile.smart._copy_funcs", patch_dict) as _:
-        smart.smart_sync("/A", "s3://bucket/B")
+        smart.smart_sync(source, "s3://bucket/B")
         assert smart.smart_exists("s3://bucket/B/file") is True
 
 
@@ -647,13 +662,14 @@ def test_smart_path_join(funcA):
 
 
 def test_smart_path_join_result():
+    expected = os.path.join("path", "to", "file")
     assert smart.smart_path_join("path") == "path"
-    assert smart.smart_path_join("path", "to/file") == "path/to/file"
-    assert smart.smart_path_join("path", "to//file") == "path/to/file"
-    assert smart.smart_path_join("path", "to", "file") == "path/to/file"
-    assert smart.smart_path_join("path", "to/", "file") == "path/to/file"
-    assert smart.smart_path_join("path", "to", "/file") == "/file"
-    assert smart.smart_path_join("path", "to", "file/") == "path/to/file"
+    assert smart.smart_path_join("path", "to/file") == expected
+    assert smart.smart_path_join("path", "to//file") == expected
+    assert smart.smart_path_join("path", "to", "file") == expected
+    assert smart.smart_path_join("path", "to/", "file") == expected
+    assert smart.smart_path_join("path", "to", "/file") == os.path.normpath("/file")
+    assert smart.smart_path_join("path", "to", "file/") == expected
     assert smart.smart_path_join("s3://") == "s3://"
     assert smart.smart_path_join("s3://", "bucket/key") == "s3://bucket/key"
     assert smart.smart_path_join("s3://", "bucket//key") == "s3://bucket//key"
@@ -734,13 +750,10 @@ def test_smart_glob(s3_empty_client, fs):
     with open("A/b/file.json", "w") as f:
         f.write("file")
 
-    assert smart.smart_glob("A/*") == ["A/1.json", "A/a", "A/b"]
-    assert list(smart.smart_iglob("A/*")) == ["A/1.json", "A/a", "A/b"]
-    assert [file_entry.path for file_entry in smart.smart_glob_stat("A/*")] == [
-        "A/1.json",
-        "A/a",
-        "A/b",
-    ]
+    expected = [os.path.join("A", name) for name in ("1.json", "a", "b")]
+    assert smart.smart_glob("A/*") == expected
+    assert list(smart.smart_iglob("A/*")) == expected
+    assert [entry.path for entry in smart.smart_glob_stat("A/*")] == expected
 
     for path in smart.smart_glob("A/*"):
         assert isinstance(path, str)
@@ -1017,8 +1030,8 @@ def test_smart_cache(mocker, s3_empty_client):
 
 
 def test_smart_symlink(mocker, s3_empty_client, filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     smart.smart_symlink(src_path, dst_path)
 
     res = os.readlink(dst_path)
@@ -1038,8 +1051,8 @@ def test_smart_symlink(mocker, s3_empty_client, filesystem):
 
 
 def test_smart_readlink(filesystem):
-    src_path = "/tmp/src_file"
-    dst_path = "/tmp/dst_file"
+    src_path = "src_file"
+    dst_path = "dst_file"
     os.symlink(src_path, dst_path)
 
     res = smart.smart_readlink(dst_path)
@@ -1119,3 +1132,17 @@ def test__get_copy_func():
     assert smart._get_copy_func("s3", "s3+a") == smart._default_copy_func
     assert smart._get_copy_func("s3", "file") == smart._copy_funcs["s3"]["file"]
     assert smart._get_copy_func("s3+a", "file") == smart._copy_funcs["s3"]["file"]
+
+
+def test_nested_sync_roundtrip(tmp_path: Path, s3_empty_client: Any) -> None:
+    """Preserve directory components across both transfer directions."""
+    source = tmp_path / "source"
+    nested = Path("folder") / "下一层" / "file.bin"
+    (source / nested).parent.mkdir(parents=True)
+    (source / nested).write_bytes(b"\x00\xff")
+    smart.smart_sync(source, "s3://bucket/upload", force=True)
+    keys = s3_empty_client.list_objects_v2(Bucket="bucket")["Contents"]
+    assert [entry["Key"] for entry in keys] == ["upload/folder/下一层/file.bin"]
+    target = tmp_path / "target"
+    smart.smart_sync("s3://bucket/upload", target, force=True)
+    assert (target / nested).read_bytes() == b"\x00\xff"

@@ -1,9 +1,5 @@
 import os
-import platform
-import signal
-import sys
-import time
-from multiprocessing import Process, Queue
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -139,16 +135,16 @@ def test_ls_symlink(runner, testdir):
 
     result = runner.invoke(ls, ["--long", str(testdir)])
     assert result.exit_code == 0
-    assert f"symlink -> {testdir}/text" in result.output
-    assert f"symlink_err -> {testdir}/text1" in result.output
+    assert f"symlink -> {os.readlink(testdir / 'symlink')}" in result.output
+    assert f"symlink_err -> {os.readlink(testdir / 'symlink_err')}" in result.output
 
     result = runner.invoke(ls, ["--full", str(testdir)])
     assert result.exit_code == 0
     assert sorted(result.output.split("\n")) == sorted(
         [
-            f"{testdir}/text",
-            f"{testdir}/symlink",
-            f"{testdir}/symlink_err",
+            str(testdir / "text"),
+            str(testdir / "symlink"),
+            str(testdir / "symlink_err"),
             "",
         ]
     )
@@ -448,39 +444,25 @@ def test_tail2(runner, tmpdir, mocker):
     assert result.output == "6\n7\n8\n9\n"
 
 
-@pytest.mark.skipif(
-    sys.version_info >= (3, 14),
-    reason="Skip on Python 3.14 because of python 3.14 on github not stabilize",
-)
-@pytest.mark.skipif(
-    platform.system() == "Darwin",
-    reason="macOS uses spawn for multiprocessing which cannot pickle local functions",
-)
-def test_tail_with_follow(runner, tmpdir, mocker):
-    with open(str(tmpdir / "text"), "w") as f:
-        for i in range(3):
-            f.write(str(i))
-            f.write("\n")
+def test_tail_with_follow(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow appended bytes until the next idle poll is interrupted."""
+    path = tmp_path / "text"
+    initial = b"0\n1\n2\n"
+    path.write_bytes(initial)
 
-    q = Queue()
+    def append_or_interrupt(seconds: float) -> None:
+        """Append on the first idle poll and interrupt on the second."""
+        with path.open("ab") as stream:
+            if stream.tell() > len(initial):
+                raise KeyboardInterrupt
+            stream.write(b"3\n4\n5\n")
 
-    def test(q):
-        result = runner.invoke(tail, ["-f", str(tmpdir / "text")])
-        q.put(result.output)
-
-    p = Process(target=test, args=(q,))
-    p.start()
-
-    with open(str(tmpdir / "text"), "a") as f:
-        for i in range(3, 6):
-            f.write(str(i))
-            f.write("\n")
-    time.sleep(1)
-    os.kill(p.pid, signal.SIGINT)
-    p.join()
-    output = q.get_nowait()
-
-    assert output == "0\n1\n2\n3\n4\n5\n\nAborted!\n"
+    monkeypatch.setattr("megfile.cli.time.sleep", append_or_interrupt)
+    result = runner.invoke(tail, ["-f", str(path)])
+    assert result.exit_code == 1
+    assert result.output == "0\n1\n2\n3\n4\n5\n\nAborted!\n"
 
 
 def test_to(runner, tmpdir):
@@ -759,19 +741,13 @@ def test__sftp_prompt_host_key(mocker):
     assert sftp_add_host_key.call_count == 1
 
 
-def test__tail_follow_content(tmpdir, mocker):
-    with open(str(tmpdir / "text"), "w") as f:
-        for i in range(3):
-            f.write(str(i))
-            f.write("\n")
+def test__tail_follow_content(tmp_path: Path) -> None:
+    """Return byte offsets after reading new lines, including CRLF."""
+    path = tmp_path / "text"
+    path.write_bytes(b"0\r\n1\r\n2\r\n")
+    assert _tail_follow_content(str(path), 0) == 9
 
-    assert _tail_follow_content(str(tmpdir / "text"), 0) == 6
-
-    with open(str(tmpdir / "text"), "a") as f:
-        for i in range(3, 6):
-            f.write(str(i))
-            f.write("\n")
-
-    assert _tail_follow_content(str(tmpdir / "text"), 6) == 12
-
-    assert _tail_follow_content(str(tmpdir / "text"), 12) == 12
+    with path.open("ab") as stream:
+        stream.write(b"3\n4\n5\n")
+    assert _tail_follow_content(str(path), 9) == 15
+    assert _tail_follow_content(str(path), 15) == 15

@@ -19,6 +19,15 @@ import re
 from typing import Callable, List, Match, Optional
 
 
+def _normalize_path(path: str) -> str:
+    """Normalize a local filename or pattern for the glob matcher.
+
+    :param path: A local filename or glob pattern.
+    :returns: The case-normalized spelling with forward slash separators.
+    """
+    return os.path.normcase(path).replace(os.sep, "/")
+
+
 def fnmatch(name: str, pat: str) -> bool:
     """Test whether FILENAME matches PATTERN.
 
@@ -36,9 +45,7 @@ def fnmatch(name: str, pat: str) -> bool:
     if the operating system requires it.
     If you don't want this, use fnmatchcase(FILENAME, PATTERN).
     """
-    name = os.path.normcase(name)
-    pat = os.path.normcase(pat)
-    return fnmatchcase(name, pat)
+    return fnmatchcase(_normalize_path(name), _normalize_path(pat))
 
 
 def fnmatchcase(name: str, pat: str) -> bool:
@@ -60,10 +67,9 @@ def _compile_pattern(pat: str) -> Callable[[str], Optional[Match[str]]]:
 def filter(names: List[str], pat: str) -> List[str]:
     """Return the subset of the list NAMES that match PAT."""
     result = []
-    pat = os.path.normcase(pat)
-    match = _compile_pattern(pat)
+    match = _compile_pattern(_normalize_path(pat))
     for name in names:
-        if match(os.path.normcase(name)):
+        if match(_normalize_path(name)):
             result.append(name)
     return result
 

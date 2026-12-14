@@ -28,6 +28,7 @@ from megfile.errors import (
     http_retry_exceptions,
     http_should_retry,
     patch_method,
+    raise_s3_error,
     s3_access_key_masked,
     s3_config_hint,
     s3_endpoint_extra,
@@ -641,3 +642,31 @@ def test_translate_s3_transfer_error_with_hint(mocker):
     error_msg = str(result)
     assert "access_key" in error_msg
     assert "Hint:" in error_msg
+
+
+def test_raise_s3_error_suppresses_exception_class_via_isinstance():
+    not_found = botocore.exceptions.ClientError(
+        {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+    )
+    with raise_s3_error("s3://missing-bucket/key", S3BucketNotFoundError):
+        raise not_found
+
+    for code in ("AccessDenied", "SlowDown", "InternalError"):
+        err = botocore.exceptions.ClientError(
+            {"Error": {"Code": code, "Message": code}}, "ListObjectsV2"
+        )
+        with pytest.raises(Exception) as exc_info:
+            with raise_s3_error("s3://bucket/key", S3BucketNotFoundError):
+                raise err
+        assert not isinstance(exc_info.value, S3BucketNotFoundError)
+
+    # Predicate callbacks keep working as before.
+    with raise_s3_error(
+        "s3://bucket/key", lambda e: isinstance(e, S3BucketNotFoundError)
+    ):
+        raise not_found
+    with pytest.raises(S3PermissionError):
+        with raise_s3_error("s3://bucket/key", lambda e: False):
+            raise botocore.exceptions.ClientError(
+                {"Error": {"Code": "AccessDenied"}}, "ListObjectsV2"
+            )

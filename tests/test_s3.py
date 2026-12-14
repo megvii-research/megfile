@@ -2937,7 +2937,7 @@ def test_s3_pipe_open_raises_exceptions(s3_empty_client):
 def test_s3_cached_open(mocker, s3_empty_client, fs):
     content = b"test data for s3_cached_open"
     s3_empty_client.create_bucket(Bucket="bucket")
-    cache_path = "/tmp/tempfile"
+    cache_path = "tempfile"
 
     with s3.s3_cached_open("s3://bucket/key", "wb", cache_path=cache_path) as writer:
         assert writer.name == "s3://bucket/key"
@@ -2976,7 +2976,7 @@ def test_s3_cached_open(mocker, s3_empty_client, fs):
 
 
 def test_s3_cached_open_raises_exceptions(mocker, s3_empty_client, fs):
-    cache_path = "/tmp/tempfile"
+    cache_path = "tempfile"
 
     with pytest.raises(IsADirectoryError) as error:
         s3.s3_cached_open("s3://bucket", "wb", cache_path=cache_path)
@@ -3877,3 +3877,43 @@ def test_s3_retry(error_client, mocker):
     with pytest.raises(S3FileNotFoundError):
         with raise_s3_error("s3://bucket/key"):
             error_client.head_object(Bucket="bucket", Key="key")
+
+
+def test_s3_glob_stat_list_errors_are_not_swallowed(mocker):
+    # Regression: passing the S3BucketNotFoundError *class* as suppress_error_callback
+    # made every S3 error truthy and silently returned an empty listing on 403/503/500.
+    for code in ("AccessDenied", "SlowDown", "InternalError"):
+        error = botocore.exceptions.ClientError(
+            {"Error": {"Code": code, "Message": code}}, "ListObjectsV2"
+        )
+        mocker.patch("megfile.s3_path._s3_list_objects", side_effect=error)
+        expected = S3PermissionError if code == "AccessDenied" else Exception
+        with pytest.raises(expected):
+            list(s3.s3_glob_stat("s3://bucketForGlobTest/prefix/*"))
+
+    mocker.patch(
+        "megfile.s3_path._s3_list_objects",
+        side_effect=botocore.exceptions.ClientError(
+            {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+        ),
+    )
+    assert list(s3.s3_glob_stat("s3://missingBucketForGlobTest/prefix/*")) == []
+
+
+def test_s3_walk_list_errors_are_not_swallowed(mocker):
+    for code in ("AccessDenied", "SlowDown", "InternalError"):
+        error = botocore.exceptions.ClientError(
+            {"Error": {"Code": code, "Message": code}}, "ListObjectsV2"
+        )
+        mocker.patch("megfile.s3_path._s3_list_objects", side_effect=error)
+        expected = S3PermissionError if code == "AccessDenied" else Exception
+        with pytest.raises(expected):
+            list(s3.s3_walk("s3://bucketA/folderAA"))
+
+    mocker.patch(
+        "megfile.s3_path._s3_list_objects",
+        side_effect=botocore.exceptions.ClientError(
+            {"Error": {"Code": "NoSuchBucket", "Message": "missing"}}, "ListObjectsV2"
+        ),
+    )
+    assert list(s3.s3_walk("s3://missingBucketForWalkTest/folder")) == []

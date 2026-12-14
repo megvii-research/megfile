@@ -247,7 +247,7 @@ def test_split_protocol():
     int_path = 1
     assert SmartPath._split_protocol(int_path) == ("file", int_path)
     pure_path = PurePath(FS_TEST_ABSOLUTE_PATH)
-    assert SmartPath._split_protocol(pure_path) == ("file", FS_TEST_ABSOLUTE_PATH)
+    assert SmartPath._split_protocol(pure_path) == ("file", str(pure_path))
 
     with pytest.raises(ProtocolNotFoundError):
         SmartPath._split_protocol(None)
