@@ -1,3 +1,7 @@
+## 5.1.1 - 2026.12.14
+- fix
+    - Fix a bug that caused S3 `glob_stat()` and `walk()` to silently return empty results when listing objects failed due to permission errors, throttling, or server errors. Missing buckets still return empty results.
+
 ## 5.1.0 - 2026.11.30
 - **breaking change**
     - The `sftp://` backend now requires `paramiko>=5.0.1,<6.0`. Replace DSA user and host keys before upgrading. Existing RSA keys work with RSA/SHA-2 signatures.
