@@ -8,7 +8,7 @@ import time
 from functools import cached_property
 from logging import getLogger as get_logger
 from typing import IO, BinaryIO, Callable, Iterable, Iterator, List, Optional, Tuple
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import dateutil.parser
 from webdav3.client import Client as WebdavClient
@@ -329,7 +329,7 @@ class WebdavPath(URIPath):
     @cached_property
     def parts(self) -> Tuple[str, ...]:
         """A tuple giving access to the path's various components"""
-        parts = [urlunsplit(self._urlsplit_parts._replace(path=""))]
+        parts = [self._urlsplit_parts._replace(path="").geturl()]
         path = self._urlsplit_parts.path.lstrip("/")
         if path != "":
             parts.extend(path.split("/"))
@@ -343,8 +343,11 @@ class WebdavPath(URIPath):
             password=self._urlsplit_parts.password,
         )
 
-    def _generate_path_object(self, webdav_path: str):
-        """Generate a new WebdavPath object with the given path"""
+    def _generate_path_object(self, webdav_path: str) -> "WebdavPath":
+        """Return a path on the same WebDAV server.
+
+        :param webdav_path: Remote path before URL encoding.
+        """
         # Ensure path starts with /
         if not webdav_path.startswith("/"):
             webdav_path = "/" + webdav_path
@@ -352,7 +355,7 @@ class WebdavPath(URIPath):
         new_parts = self._urlsplit_parts._replace(
             scheme=self._webdav_scheme, path=quote(webdav_path, safe="/")
         )
-        return self.from_path(urlunsplit(new_parts))  # pyre-ignore[6]
+        return self.from_path(new_parts.geturl())
 
     def exists(self, followlinks: bool = False) -> bool:
         """

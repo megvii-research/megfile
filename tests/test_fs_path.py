@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -90,6 +91,21 @@ def test_copy(fs):
 
     with open("test2", "r") as f:
         assert f.read() == "test"
+
+
+def test_atomic_open_file_descriptor(tmp_path: Path) -> None:
+    """Allow reads on a descriptor but reject atomic writes.
+
+    :param tmp_path: Directory for the source file.
+    """
+    path = tmp_path / "source"
+    path.write_bytes(b"test")
+    with path.open("rb") as source:
+        fd_path = FSPath(source.fileno())
+        with fd_path.open("rb", atomic=True, closefd=False) as reader:
+            assert reader.read() == b"test"
+        with pytest.raises(TypeError, match="atomic is not supported"):
+            fd_path.open("wb", atomic=True, closefd=False)
 
 
 def test_sync(fs):

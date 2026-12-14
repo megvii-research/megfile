@@ -15,12 +15,10 @@ from megfile.utils import thread_local
 CacheSource = tuple[int, str, object]
 
 
-class BlockRange(NamedTuple):
-    """Identify the bytes in a shared entry using a half-open interval."""
-
-    source: CacheSource
-    start: int
-    stop: int
+#: Identify the bytes in a shared entry using a half-open interval.
+BlockRange = NamedTuple(
+    "BlockRange", [("source", CacheSource), ("start", int), ("stop", int)]
+)
 
 
 class ShareCacheFutureManager(LRUCacheFutureManager):
@@ -34,13 +32,13 @@ class ShareCacheFutureManager(LRUCacheFutureManager):
         self._references: Counter[CacheSource] = Counter()
         self._lock = RLock()
 
-    def register(self, source: CacheSource) -> None:
+    def register(self, name: CacheSource) -> None:
         """Record another open handle for an object version.
 
-        :param source: Client, object URL and version identifier.
+        :param name: Client, object URL and version identifier.
         """
         with self._lock:
-            self._references[source] += 1
+            self._references[name] += 1
 
     def _remove(self, key: BlockRange) -> None:
         """:param key: Entry whose byte reservation can be released."""

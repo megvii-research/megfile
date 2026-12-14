@@ -9,8 +9,9 @@ from functools import cached_property
 from logging import getLogger as get_logger
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import IO, BinaryIO, Callable, Iterator, List, Optional, Tuple, Union
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
+# ssh2-python ships Cython extensions without type stubs.
 import ssh2.session  # type: ignore
 import ssh2.sftp  # type: ignore
 from ssh2.exceptions import SFTPProtocolError  # type: ignore
@@ -113,8 +114,8 @@ def _get_ssh2_session(
     port: Optional[int] = None,
     username: Optional[str] = None,
     password: Optional[str] = None,
-) -> ssh2.session.Session:
-    """Create SSH2 session"""
+) -> ssh2.session.Session:  # pyre-ignore[11]
+    """Create and authenticate an SSH2 session."""
     hostname, port, username, password, private_key = provide_connect_info(
         hostname=hostname, port=port, username=username, password=password
     )
@@ -211,7 +212,7 @@ def get_ssh2_session(
     username: Optional[str] = None,
     password: Optional[str] = None,
 ) -> ssh2.session.Session:
-    """Get cached SSH2 session"""
+    """Return the cached SSH2 session for this connection."""
     return thread_local(
         f"ssh2_session:{hostname},{port},{username},{password}",
         _get_ssh2_session,
@@ -227,8 +228,8 @@ def _get_sftp2_client(
     port: Optional[int] = None,
     username: Optional[str] = None,
     password: Optional[str] = None,
-) -> ssh2.sftp.SFTP:
-    """Get SFTP2 client"""
+) -> ssh2.sftp.SFTP:  # pyre-ignore[11]
+    """Open an SFTP client on the cached SSH2 session."""
     session = get_ssh2_session(hostname, port, username, password)
     sftp = session.sftp_init()
     return sftp
@@ -240,7 +241,7 @@ def get_sftp2_client(
     username: Optional[str] = None,
     password: Optional[str] = None,
 ) -> ssh2.sftp.SFTP:
-    """Get cached SFTP2 client"""
+    """Return the cached SFTP client for this connection."""
     return thread_local(
         f"sftp2_client:{hostname},{port},{username},{password}",
         _get_sftp2_client,
@@ -331,7 +332,12 @@ class Sftp2RawFile(io.RawIOBase):
             n = self.readinto(buffer)
             return bytes(buffer[:n])
 
-    def write(self, data: bytes) -> int:
+    def write(self, data: bytes | bytearray | memoryview) -> int:  # pyre-ignore[14]
+        """Write a bytes-like object to the remote file.
+
+        :param data: Buffer containing the bytes to write.
+        :returns: Number of bytes written.
+        """
         if self._closed:
             raise ValueError("I/O operation on closed file")
         _, bytes_written = self.sftp_handle.write(bytes(data))
@@ -426,7 +432,7 @@ class Sftp2Path(URIPath):
     @cached_property
     def parts(self) -> Tuple[str, ...]:
         """A tuple giving access to the path's various components"""
-        parts = [urlunsplit(self._urlsplit_parts._replace(path=""))]
+        parts = [self._urlsplit_parts._replace(path="").geturl()]
         path = self._urlsplit_parts.path.lstrip("/")
         if path != "":
             parts.extend(path.split("/"))
@@ -493,9 +499,12 @@ class Sftp2Path(URIPath):
             stderr=stderr.getvalue().decode("utf-8", errors="replace"),
         )
 
-    def _generate_path_object(self, sftp_local_path: str, resolve: bool = False):
+    def _generate_path_object(
+        self, sftp_local_path: str, resolve: bool = False
+    ) -> "Sftp2Path":
+        """Return a path with the same connection details and a new remote path."""
         new_parts = self._urlsplit_parts._replace(path=sftp_local_path)
-        return self.from_path(urlunsplit(new_parts))
+        return self.from_path(new_parts.geturl())
 
     def exists(self, followlinks: bool = False) -> bool:
         """
@@ -775,15 +784,15 @@ class Sftp2Path(URIPath):
 
         return ContextIterator(create_generator())
 
-    def stat(self, follow_symlinks=True) -> StatResult:
-        """Get StatResult of file on sftp2"""
+    def stat(self, follow_symlinks: bool = True) -> StatResult:
+        """Return remote file metadata, optionally following symbolic links."""
         try:
             if follow_symlinks:
                 stat = self._client.stat(self._remote_path)
             else:
                 stat = self._client.lstat(self._remote_path)
             return _make_stat(stat)
-        except SFTPProtocolError as e:  # pytype: disable=mro-error
+        except SFTPProtocolError as e:  # pyre-ignore[66]  # pytype: disable=mro-error
             raise FileNotFoundError(
                 f"No such file or directory: {self.path_with_protocol!r}"
             ) from e
@@ -853,11 +862,14 @@ class Sftp2Path(URIPath):
         return md5
 
     def symlink(self, dst_path: PathLike) -> None:
-        """Create a symbolic link pointing to src_path named dst_path"""
+        """Create a symbolic link pointing to this file.
+
+        :param dst_path: Path of the new symbolic link.
+        """
         dst_path = self.from_path(dst_path)
         if dst_path.exists(followlinks=False):
             raise FileExistsError(f"File exists: '{dst_path.path_with_protocol}'")
-        return self._client.symlink(self._remote_path, dst_path._remote_path)
+        self._client.symlink(self._remote_path, dst_path._remote_path)
 
     def readlink(self) -> "Sftp2Path":
         """Return a Sftp2Path instance representing the path to which the

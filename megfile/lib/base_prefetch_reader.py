@@ -97,7 +97,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._block_capacity = block_capacity  # Max number of blocks
 
         # Number of blocks every prefetch, which should be smaller than block_capacity
-        self._block_forward = block_forward
+        self._block_forward: int = block_forward
 
         self._content_size = int(self._get_content_size())
         self._block_stop = (self._content_size + block_size - 1) // block_size
@@ -105,7 +105,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._offset = 0
         self._cached_buffer = None
         self._block_index = 0  # Current block index
-        self._cached_offset = 0  # Current offset in the current block
+        self._cached_offset: Optional[int] = 0  # Pending seek within the block
         self._read_after_jump = False
 
         _logger.debug("open file: %r, mode: %s" % (self.name, self.mode))

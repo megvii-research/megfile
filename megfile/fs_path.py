@@ -779,16 +779,19 @@ class FSPath(URIPath):
         dst_path: PathLike,
         callback: Optional[Callable[[int], None]] = None,
         followlinks: bool = False,
-    ):
-        if isinstance(self.path_without_protocol, int):
+    ) -> None:
+        """Copy data from a path or an open file descriptor to a destination file.
+
+        :param dst_path: Destination file path.
+        :param callback: Optional progress callback receiving the bytes copied.
+        :param followlinks: Follow symbolic links when copying a path.
+        """
+        src_path = self.path_without_protocol
+        if isinstance(src_path, int):
             with open(fspath(dst_path), "wb") as fdst:
-                copyfd(self.path_without_protocol, fdst, callback)
+                copyfd(src_path, fdst, callback)
         else:
-            shutil.copy2(
-                self.path_without_protocol,  # pyre-ignore[6]
-                fspath(dst_path),
-                follow_symlinks=followlinks,
-            )
+            shutil.copy2(src_path, fspath(dst_path), follow_symlinks=followlinks)
 
             # After python3.8, patch `shutil.copyfile` is not a good way,
             # because `shutil.copy2` will not call it in some cases.
@@ -970,17 +973,16 @@ class FSPath(URIPath):
         atomic: bool = False,
         **kwargs,
     ) -> IO:
-        if not isinstance(self.path_without_protocol, int) and (
-            "w" in mode or "x" in mode or "a" in mode
-        ):
-            FSPath(
-                os.path.dirname(
-                    self.path_without_protocol  # pyre-ignore[6]
-                )
-            ).mkdir(parents=True, exist_ok=True)
+        """Open a local path or file descriptor, creating parent directories for writes.
+
+        :raises TypeError: If an atomic write targets a file descriptor.
+        """
+        path = self.path_without_protocol
+        if isinstance(path, str) and ("w" in mode or "x" in mode or "a" in mode):
+            FSPath(os.path.dirname(path)).mkdir(parents=True, exist_ok=True)
 
         if atomic and mode not in ("r", "rb"):
-            if isinstance(self.path_without_protocol, int):
+            if isinstance(path, int):
                 raise TypeError("atomic is not supported for file descriptor path")
 
             fs_func = FSFuncForAtomic(
@@ -991,7 +993,7 @@ class FSPath(URIPath):
                 unlink=os.unlink,
             )
             return WrapAtomic(
-                self.path_without_protocol,
+                path,
                 mode,
                 fs_func,
                 buffering=buffering,
@@ -1002,7 +1004,7 @@ class FSPath(URIPath):
             )
 
         return io.open(
-            self.path_without_protocol,
+            path,
             mode,
             buffering=buffering,
             encoding=encoding,
