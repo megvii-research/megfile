@@ -906,7 +906,7 @@ def test_sparse_probes_then_sequential_read(
 def test_history_limits_short_scans_and_recovers(
     client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
 ) -> None:
-    """Read only the predicted two blocks, then resume growth on a long scan.
+    """Limit short scans to two blocks, then resume growth on a long scan.
 
     :param client: S3 client with the test object.
     :param mocker: Inspect demand and speculative ranges.
@@ -981,19 +981,14 @@ def test_history_handles_sparse_pairs_across_boundaries(
 
 
 @pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
-@pytest.mark.parametrize("stride", [1, 3])
-def test_forward_stride_prefetch(
-    client: Any,
-    mocker: MockerFixture,
-    reader_class: type[S3PrefetchReader],
-    stride: int,
+def test_adjacent_forward_jumps_grow_window(
+    client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
 ) -> None:
-    """Predict the next block after two matching forward jumps.
+    """Grow contiguous read-ahead after two jumps into adjacent blocks.
 
     :param client: S3 client with the test object.
     :param mocker: Record speculative GETs as well as demand reads.
     :param reader_class: Reader with private or shared caching.
-    :param stride: Distance in blocks between probes.
     """
     content = bytes(range(128))
     client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
@@ -1001,8 +996,7 @@ def test_forward_stride_prefetch(
     with reader_class(
         BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=64, max_workers=1
     ) as reader:
-        for i in range(3):
-            pos = i * stride * 4
+        for i, pos in enumerate((0, 4, 8)):
             reader.seek(pos)
             assert reader.read(1) == content[pos : pos + 1]
             if i < 2:
@@ -1010,42 +1004,47 @@ def test_forward_stride_prefetch(
         for future in list(reader._futures.values()):
             future.result(timeout=5)
         assert [call.kwargs["Range"] for call in get.call_args_list] == [
-            f"bytes={pos}-{pos + 3}" for pos in range(0, 16 * stride, 4 * stride)
+            f"bytes={pos}-{pos + 3}" for pos in (0, 4, 8, 12)
         ]
-        assert reader._has_cached_block(3 * stride)
-        for i in range(3, 8):
-            pos = i * stride * 4
+        assert reader._has_cached_block(3)
+        for pos in range(12, 32, 4):
             reader.seek(pos)
             assert reader.read(1) == content[pos : pos + 1]
-        assert reader._block_forward == (4 if stride == 1 else 0)
+        assert reader._block_forward == 4
 
 
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
 @pytest.mark.parametrize("capacity", [1, 4])
-def test_stride_respects_capacity_and_eof(
-    client: Any, mocker: MockerFixture, capacity: int
+def test_regular_distant_jumps_use_read_history(
+    client: Any,
+    mocker: MockerFixture,
+    reader_class: type[S3PrefetchReader],
+    capacity: int,
 ) -> None:
-    """Skip predictions that cannot fit or fall beyond the last block.
+    """Treat evenly spaced probes as sparse reads without fetching the next target.
 
     :param client: S3 client with the test object.
     :param mocker: Inspect all GETs, including speculative requests.
+    :param reader_class: Reader with private or shared caching.
     :param capacity: Number of cache slots available for range downloads.
     """
     get = mocker.spy(client, "get_object")
-    with S3ShareCacheReader(
+    with reader_class(
         BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=4 * capacity
     ) as reader:
-        for pos in (0, 8, 16, 24, 32):
+        for pos in (0, 8, 16, 24):
             reader.seek(pos)
             assert reader.read(1) == CONTENT[pos : pos + 1]
-            if pos == 16:
-                assert reader._has_cached_block(6) == (capacity > 1)
+            assert not reader._has_cached_block((pos + 8) // 4)
+            assert reader._block_forward == 0
             assert reader._available_buffer_size >= 0
-        assert reader.read() == CONTENT[33:]
+        reader.seek(32)
+        assert reader.read() == CONTENT[32:]
     assert [call.kwargs["Range"] for call in get.call_args_list] == [
         "bytes=0-3",
         "bytes=8-11",
         "bytes=16-19",
-        "bytes=24-27",
+        "bytes=24-24",
         "bytes=32-34",
     ]
 

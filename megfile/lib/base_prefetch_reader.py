@@ -24,10 +24,10 @@ _RECOVERY_BLOCKS = 4
 
 
 class _ReadPattern(NamedTuple):
-    """Start offset of this run, forward stride and recent run lengths."""
+    """Track the current run, jumps to the next block and recent run lengths."""
 
     start: int = 0
-    stride: int = 0
+    adjacent_jump: bool = False
     history: tuple[tuple[int, int], ...] = ()  # (starting block, bytes read)
 
     def direct(self, offset: int, size: int, block_size: int) -> bool:
@@ -134,7 +134,6 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._last_read_end: Optional[int] = None
         self._pattern = _ReadPattern()
         self._limited_until = 0
-        self._predicted_block: Optional[int] = None
         self._resume_direct = False
 
         _logger.debug("open file: %r, mode: %s" % (self.name, self.mode))
@@ -251,7 +250,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         else:
             size = min(size, self._content_size - self._offset)
 
-        pattern = self._plan_read(size)
+        pattern = self._plan_read()
         data = self._buffer.readline(size)
         if len(data) == size or (len(data) > 0 and data[-1] == NEWLINE):
             self._offset += len(data)
@@ -271,10 +270,9 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._record_read(pattern)
         return buffer.getvalue()
 
-    def _plan_read(self, size: int) -> _ReadPattern:
+    def _plan_read(self) -> _ReadPattern:
         """Plan a read using the last successful runs between distant seeks.
 
-        :param size: Requested bytes, clipped to EOF.
         :returns: Access pattern to commit after a successful read.
         """
         end = self._last_read_end
@@ -282,32 +280,30 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         if not self._is_auto_scaling or self._offset == end:
             return previous
 
-        self._predicted_block = None
         self._limited_until = 0
         if end is None:
             return _ReadPattern(self._offset)
 
         block = self._block_size
         index = self._offset // block
-        jump = index - (end - 1) // block
         length = end - previous.start
-        distant = abs(self._offset - end) >= block
         # A large gap can still end in the next block, for example when
         # selecting the first and last columns of successive row groups.
-        stride = 0 if jump == 1 and distant else max(0, jump)
-        if stride and stride == previous.stride and length <= block:
-            if stride == 1:
-                if self._block_forward < 4:
-                    self._grow_window()
-            elif size <= block and self._block_capacity > 1:
-                # Fetch only the next target, not all the blocks in the gap.
-                self._block_forward = 0
-                if index + stride < self._block_stop:
-                    self._predicted_block = index + stride
-            return _ReadPattern(self._offset, stride)
+        if abs(self._offset - end) < block:
+            jump = index - (end - 1) // block
+            if jump == 0:
+                return _ReadPattern(self._offset, adjacent_jump=previous.adjacent_jump)
+            if (
+                jump == 1
+                and previous.adjacent_jump
+                and length <= block
+                and self._block_forward < 4
+            ):
+                self._grow_window()
+            return _ReadPattern(self._offset, adjacent_jump=jump == 1)
 
-        if not distant or length >= _RECOVERY_BLOCKS * block:
-            return _ReadPattern(self._offset, stride if jump else previous.stride)
+        if length >= _RECOVERY_BLOCKS * block:
+            return _ReadPattern(self._offset)
 
         # Revisiting a small working set is different from jumping to new
         # regions. Keep only the most recent run for each starting block.
@@ -322,12 +318,12 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             last = (self._offset + shortest - 1) // block
             self._block_forward = min(self._block_capacity - 1, last - index)
             self._limited_until = self._offset + _RECOVERY_BLOCKS * block
-        return _ReadPattern(self._offset, stride, history)
+        return _ReadPattern(self._offset, history=history)
 
     def _record_read(self, pattern: _ReadPattern, *, direct: bool = False) -> None:
         """Record the completed run without counting seeks or failed reads.
 
-        :param pattern: Run history and stride selected for this read.
+        :param pattern: Access pattern selected for this read.
         :param direct: Whether the next contiguous read can resume mid-block.
         """
         self._last_read_end = self._offset
@@ -381,7 +377,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
 
         size = min(len(buffer), self._content_size - self._offset)
         origin = self._offset
-        pattern = self._plan_read(size)
+        pattern = self._plan_read()
         direct = (
             pattern.direct(origin, size, self._block_size)
             if self._is_auto_scaling
@@ -475,9 +471,6 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             stop = min(self._block_index + max(0, ahead) + 1, self._block_stop)
             for index in range(self._block_index, stop):
                 self._submit_future(index)
-            if self._predicted_block is not None:
-                self._submit_future(self._predicted_block)
-                self._predicted_block = None
             self._cleanup_futures()
             buffer = self._fetch_future_result(self._block_index)
             if self._retain_buffer:

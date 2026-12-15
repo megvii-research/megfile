@@ -20,12 +20,12 @@ A seek inside the forward window preserves its size. Jumping outside resets
 automatic read-ahead to zero and can cancel queued downloads. Completed blocks
 stay available until eviction. The seek itself downloads nothing.
 
-The reader starts by caching whole blocks. Two successive forward jumps
-of the same distance in blocks indicate a pattern. For
-example, reading a few bytes in blocks 0, 3 and 6 schedules block 9
-without fetching the intervening blocks. For adjacent targets such as
-0, 1 and 2, jumps can grow the window up to four blocks. A single-slot
-cache has no room for speculative reads.
+Two short forward jumps into successive blocks can start read-ahead.
+For example, reading a few bytes at the start of blocks 0, 1 and 2
+allows the reader to prefetch block 3. More such jumps can grow the
+window to four blocks, subject to cache capacity. Read-ahead always
+covers consecutive blocks. Reading blocks 0, 3 and 6 does not schedule
+block 9.
 
 Short scans separated by jumps
 ------------------------------
@@ -33,10 +33,10 @@ Short scans separated by jumps
 A run is a sequence of contiguous reads. A gap of at least one block in
 either direction separates distant runs. The reader keeps the lengths of
 the last three runs with distinct starting blocks. Revisiting one of those
-blocks removes its old entry. A smaller gap or a recognized forward stride
-starts a new history. Empty reads and seeks without a read do not count.
+blocks removes its old entry. A smaller gap starts a new history.
+Empty reads and seeks without a read do not count.
 
-After three distant, irregular jumps, the reader limits prefetch to the
+After three distant jumps, the reader limits prefetch to the
 blocks the shortest recent run would touch at the new offset. For example,
 if that run was a 16 MiB Parquet row group and the next group starts on
 an 8 MiB boundary, the reader fetches the current block and one more.

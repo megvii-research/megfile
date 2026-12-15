@@ -7,7 +7,7 @@ Compare megfile 5.1 and 6.0 on MinIO with **20 ms added delay and a 10 Gbit/s ag
 | Reader | Behavior |
 | --- | --- |
 | 5.1 | Released megfile 5.1.0 (`58e8401`). The baseline starts with a full window and reduces it as seeks accumulate. |
-| 6.0 | The current source tree. The window grows during sequential reads. Repeated forward strides can trigger targeted prefetch. After three distant, irregular jumps, recent read lengths limit prefetch and allow exact ranges for small, sparse reads. |
+| 6.0 | The current source tree. The window grows during sequential reads. Short jumps into successive blocks can grow it to four blocks. After three distant jumps, recent read lengths limit prefetch and allow exact ranges for small, sparse reads. |
 
 Each trial runs in a fresh Python process and uses one handle for all reads and revisits. When comparing both versions in one run, the runner alternates which reader goes first across rounds and workloads.
 
