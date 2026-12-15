@@ -65,6 +65,9 @@ dl div { display: grid; grid-template-columns: 160px 1fr; border-top: 1px solid 
 dt { font-weight: 650; }
 dd { margin: 0; color: var(--muted); }
 code { font-size: .95em; }
+.embedded { background: transparent; }
+.embedded main { width: 100%; padding: 0; }
+.embedded header, .embedded h1, .embedded #method { display: none; }
 @media (max-width: 960px) {
   .controls { padding: 12px; }
   button { padding: 6px 10px; }
@@ -414,6 +417,13 @@ code { font-size: .95em; }
 }
 </script>
 <script>
+if (location.hash === "#embed" && window.parent !== window) {
+  document.documentElement.classList.add("embedded");
+  // Keep the guide's scroll area in sync with filters and narrow layouts.
+  new ResizeObserver(([entry]) => {
+    parent.postMessage({prefetchReportHeight: Math.ceil(entry.contentRect.height)}, "*");
+  }).observe(document.querySelector("main"));
+}
 const report = JSON.parse(document.getElementById("measurements").textContent);
 const date = document.querySelector("time");
 date.dateTime = report.date;

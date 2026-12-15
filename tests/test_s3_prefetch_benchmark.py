@@ -306,11 +306,14 @@ def test_render_report(tmp_path: Path) -> None:
         assert row["download_bytes"] == [20, 40]
 
 
-def test_benchmark_guide_links_to_report() -> None:
-    """确保指南直接链接到独立报告，报告内不含跳转链接。"""
+def test_benchmark_guide_embeds_report() -> None:
+    """确保指南直接嵌入报告，不再显示基准设计和独立报告的跳转链接。"""
     guide = REPORT.with_name("prefetch-reader-guide.rst").read_text(encoding="utf-8")
-    assert f"<./{REPORT.name}>" in guide
-    assert "<iframe" not in guide
+    assert "`Benchmark design`_" not in guide
+    assert f"<./{REPORT.name}>" not in guide
+    assert re.findall(r'<iframe\b[^>]*\bsrc="([^"]+)"', guide) == [
+        f"./{REPORT.name}#embed"
+    ]
     assert not re.search(r"<a\b|\bhref\s*=", REPORT.read_text(encoding="utf-8"), re.I)
 
 

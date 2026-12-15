@@ -1,11 +1,8 @@
 Prefetch reader
 ===============
 
-`Benchmark design`_
-· `Interactive benchmark report <./prefetch-reader-benchmark.html>`_
-
 Automatic read-ahead
---------------------
+~~~~~~~~~~~~~~~~~~~~
 
 With ``block_forward=None``, a short preview uses the first block alone.
 Crossing into the next block starts read-ahead. Each subsequent crossing
@@ -14,7 +11,7 @@ doubles the window until it reaches the cache capacity minus one. With
 finally 15 blocks ahead of the current block.
 
 Forward jumps
--------------
+~~~~~~~~~~~~~
 
 A seek inside the forward window preserves its size. Jumping outside resets
 automatic read-ahead to zero and can cancel queued downloads. Completed blocks
@@ -28,7 +25,7 @@ covers consecutive blocks. Reading blocks 0, 3 and 6 does not schedule
 block 9.
 
 Short scans separated by jumps
-------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A run is a sequence of contiguous reads. A gap of at least one block in
 either direction separates distant runs. The reader keeps the lengths of
@@ -45,7 +42,7 @@ of four blocks (32 MiB here) clears the history, so the window can grow
 again on the next block crossing.
 
 Sparse reads
-------------
+~~~~~~~~~~~~
 
 If the last three runs each covered at most half a block, a read of up to
 a quarter block can use an exact range on a cache miss. For example, four
@@ -62,24 +59,41 @@ These heuristics apply only to automatic read-ahead. A positive
 ``block_forward`` fixes the window size. Setting it to zero disables
 read-ahead and allows direct reads on cache misses.
 
-MP4 playback
-------------
+Benchmark
+~~~~~~~~~
 
-When the MP4 index (the ``moov`` box) is at the end of the file, the
-demuxer can keep the parsed index in memory. It can then locate frames
-even after the reader evicts the block containing the index.
+This guide covers megfile 6.0 and later. The results below compare the
+optimized 6.0 reader with 5.1.
+
+Results
+-------
 
 .. raw:: html
 
+   <iframe id="prefetch-report" src="./prefetch-reader-benchmark.html#embed"
+           title="Prefetch reader benchmark for megfile 5.1 and 6.0"
+           loading="lazy" width="100%" height="640"
+           style="display: block; border: 0; margin-bottom: 24px"></iframe>
+   <script>
+     window.addEventListener("message", event => {
+       const frame = document.getElementById("prefetch-report");
+       const height = event.data?.prefetchReportHeight;
+       if (event.source === frame.contentWindow && Number.isFinite(height) && height > 0) {
+         frame.height = height;
+       }
+     });
+   </script>
+
    <style>
-     #benchmark-design table { width: 100%; }
-     #benchmark-design table :is(th, td) { white-space: normal; padding: 0.5rem; }
+     #design table { width: 100%; }
+     #design table :is(th, td) { white-space: normal; padding: 0.5rem; }
+     #how-to-run p code { overflow-wrap: anywhere; }
      @media (max-width: 480px) {
-       #benchmark-design table :is(th, td) { padding: 0.3rem; font-size: 0.8rem; }
+       #design table :is(th, td) { padding: 0.3rem; font-size: 0.8rem; }
      }
    </style>
 
-.. Skip the README title.
+.. Skip the README title. Its level-two headings use the same underline as Results.
 
 .. mdinclude:: ../scripts/benchmark/s3_prefetch_reader_test/README.md
    :start-line: 2

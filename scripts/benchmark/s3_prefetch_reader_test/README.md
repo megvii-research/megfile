@@ -1,6 +1,6 @@
 # Prefetch reader benchmark
 
-## Benchmark design
+## Design
 
 Compare megfile 5.1 and 6.0 on MinIO with **20 ms added delay and a 10 Gbit/s aggregate bandwidth cap**, 8 MiB blocks, a 128 MiB cache, automatic read-ahead and eight workers.
 
@@ -55,11 +55,13 @@ The report shows the median of three trials for each version and workload. All 9
 | Total requests | HEAD and GET calls made by the reader, including prefetches and repeated requests. |
 | Data downloaded (MiB) | Bytes consumed from GET response bodies, including repeated and unused bytes, divided by 1,048,576. |
 
-## Run the benchmark
+## How to run
+
+The benchmark scripts are in `scripts/benchmark/s3_prefetch_reader_test/`. Run the Python commands below from the **repository root**. Use `s3_prefetch.py` to prepare the samples and run the benchmark, then use `report.py` to generate the HTML report.
 
 ### Prepare the samples
 
-Run from the repository root with megfile installed in `.venv`. Use FFmpeg with libx264 on PATH. The examples use the same Python environment and benchmark scripts for both source trees.
+Install megfile in `.venv` and make sure FFmpeg with libx264 is on PATH. The examples use the same Python environment and benchmark scripts for both source trees.
 
 ```sh
 py="$PWD/.venv/bin/python"
