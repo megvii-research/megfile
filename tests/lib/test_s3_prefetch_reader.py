@@ -1014,6 +1014,50 @@ def test_adjacent_forward_jumps_grow_window(
 
 
 @pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+@pytest.mark.parametrize("method", ["read", "readline"])
+@pytest.mark.parametrize("jump", [False, True], ids=["scan", "adjacent-jump"])
+def test_failed_read_discards_window_growth(
+    client: Any, reader_class: type[S3PrefetchReader], method: str, jump: bool
+) -> None:
+    """Retry a read without doubling the window twice.
+
+    :param client: S3 client with the test object.
+    :param reader_class: Reader with private or shared caching.
+    :param method: Buffered read operation to retry.
+    :param jump: Enter the third block by seeking or by scanning across blocks.
+    """
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=32, max_workers=1
+    ) as reader:
+        read = getattr(reader, method)
+        assert read(1) == CONTENT[:1]
+        if jump:
+            reader.seek(4)
+            assert read(1) == CONTENT[4:5]
+            reader.seek(8)
+        start = reader.tell()
+        fetch = reader._fetch_future_result
+
+        def fail_third_block(index: int) -> BytesIO:
+            """Fail on demand even if the block was already prefetched.
+
+            :param index: Block requested by the reader.
+            :returns: The requested block on success.
+            """
+            if index == 2:
+                raise OSError("failed block")
+            return fetch(index)
+
+        with patch.object(reader, "_fetch_future_result", fail_third_block):
+            with pytest.raises(OSError, match="failed block"):
+                read(9 - start)
+        assert reader.tell() == start
+        assert reader._block_forward == 0
+        assert read(9 - start) == CONTENT[start:9]
+        assert reader._block_forward == (1 if jump else 2)
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
 @pytest.mark.parametrize("capacity", [1, 4])
 def test_regular_distant_jumps_use_read_history(
     client: Any,

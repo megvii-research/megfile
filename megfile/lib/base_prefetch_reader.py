@@ -23,27 +23,156 @@ _HISTORY_SIZE = 3
 _RECOVERY_BLOCKS = 4
 
 
-class _ReadPattern(NamedTuple):
-    """Track the current run, jumps to the next block and recent run lengths."""
+class _ReadRun(NamedTuple):
+    """A contiguous run and the short reads that preceded it."""
 
     start: int = 0
     adjacent_jump: bool = False
     history: tuple[tuple[int, int], ...] = ()  # (starting block, bytes read)
 
-    def direct(self, offset: int, size: int, block_size: int) -> bool:
-        """Use exact ranges while the demand fits a history of short runs.
+
+class _PrefetchPolicy:
+    """Plan read-ahead for one cursor, independently of the block cache."""
+
+    def __init__(
+        self, block_size: int, block_capacity: int, block_forward: Optional[int]
+    ) -> None:
+        """Start with a fixed window or grow one from zero.
+
+        :param block_size: Bytes per cache block.
+        :param block_capacity: Number of cache slots, including the demand block.
+        :param block_forward: Fixed read-ahead count or None for automatic growth.
+        """
+        if not block_capacity:
+            block_forward = 0
+        self._block_size = block_size
+        self._max_forward = max(0, block_capacity - 1)
+        self._recovery_bytes = _RECOVERY_BLOCKS * block_size
+        self.automatic = block_forward is None
+        self.forward = block_forward or 0
+        self._last_read_end: Optional[int] = None
+        self._run = _ReadRun()
+
+        # A failed read may have crossed several blocks. The next plan starts
+        # from the last successful read, discarding all uncommitted growth.
+        self.planned_forward = self.forward
+        self._planned_run = self._run
+
+    def seek(self, current: int, target: int) -> None:
+        """Reset automatic read-ahead outside the window without recording a read.
+
+        :param current: Current block index.
+        :param target: Block index after the seek.
+        """
+        if self.automatic and not current <= target <= current + self.forward:
+            self.forward = 0
+        self.planned_forward = self.forward
+
+    def plan_read(self, offset: int) -> None:
+        """Prepare the window and history for an upcoming read.
+
+        :param offset: Byte offset of the first requested byte.
+        """
+        self.planned_forward = self.forward
+        self._planned_run = self._run
+        end = self._last_read_end
+        if not self.automatic or offset == end:
+            return
+
+        if end is None:
+            self._planned_run = _ReadRun(offset)
+            return
+
+        block = self._block_size
+        index = offset // block
+        length = end - self._run.start
+        # A large gap can still end in the next block, for example when
+        # selecting the first and last columns of successive row groups.
+        if abs(offset - end) < block:
+            jump = index - (end - 1) // block
+            adjacent = jump == 1
+            if jump == 0:
+                adjacent = self._run.adjacent_jump
+            elif (
+                adjacent
+                and self._run.adjacent_jump
+                and length <= block
+                and self.forward < 4
+            ):
+                self._grow_window()
+            self._planned_run = _ReadRun(offset, adjacent_jump=adjacent)
+            return
+
+        if length >= self._recovery_bytes:
+            self._planned_run = _ReadRun(offset)
+            return
+
+        # Keep only the most recent run for each distinct starting block.
+        start = self._run.start // block
+        history = tuple(
+            run for run in self._run.history if run[0] not in (index, start)
+        )
+        if start != index:
+            history = (*history, (start, length))[-_HISTORY_SIZE:]
+        self._planned_run = _ReadRun(offset, history=history)
+        if len(history) == _HISTORY_SIZE:
+            shortest = min(count for _, count in history)
+            last = (offset + shortest - 1) // block
+            self.planned_forward = min(self._max_forward, last - index)
+
+    def direct(self, offset: int, size: int) -> bool:
+        """Decide whether to request an exact byte range on a cache miss.
 
         :param offset: Start of this request.
         :param size: Requested bytes, clipped at EOF.
-        :param block_size: Cache block size in bytes.
         :returns: Whether a miss should bypass the block cache.
         """
-        if len(self.history) < _HISTORY_SIZE or size > max(1, block_size // 4):
+        if not self.automatic:
+            return self.forward == 0
+        run = self._planned_run
+        if len(run.history) < _HISTORY_SIZE or size > max(1, self._block_size // 4):
             return False
-        longest = max(length for _, length in self.history)
-        return longest <= max(1, block_size // 2) and (
-            offset == self.start or offset - self.start + size <= longest
+        longest = max(length for _, length in run.history)
+        return longest <= max(1, self._block_size // 2) and (
+            offset == run.start or offset - run.start + size <= longest
         )
+
+    def record_read(self, end: int, *, direct: bool = False) -> None:
+        """Commit the history and window only after a successful read.
+
+        :param end: Position immediately after the returned bytes.
+        :param direct: Whether the read bypassed the cache.
+        """
+        if not self.automatic:
+            return
+        run = self._planned_run
+        if run.history and end - run.start >= self._recovery_bytes:
+            run = _ReadRun(run.start)
+        self._run = run
+        self._last_read_end = end
+        self.forward = 0 if direct else self.planned_forward
+
+    def next_block(self, index: int) -> None:
+        """Advance the window when a read crosses into another block.
+
+        :param index: Index of the block being entered.
+        """
+        if not self.automatic:
+            return
+        run = self._planned_run
+        limited_until = run.start + self._recovery_bytes
+        if (
+            len(run.history) == _HISTORY_SIZE
+            and index * self._block_size < limited_until
+        ):
+            # Consume the short scan's allowance until sequential reading resumes.
+            self.planned_forward = max(0, self.planned_forward - 1)
+        else:
+            self._grow_window()
+
+    def _grow_window(self) -> None:
+        """Double read-ahead while reserving one slot for the demand block."""
+        self.planned_forward = min(self._max_forward, max(1, self.planned_forward * 2))
 
 
 class BasePrefetchReader(Readable[bytes], Seekable, ABC):
@@ -100,15 +229,11 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         block_size = int(block_size)
         max_buffer_size = int(max_buffer_size)
         if max_buffer_size == 0:
-            block_capacity = block_forward = 0
+            block_capacity = 0
         else:
             block_capacity = max(max_buffer_size // block_size, 1)
 
-        self._is_auto_scaling = block_forward is None
-        if block_forward is None:
-            block_forward = 0
-
-        if 0 < block_capacity <= block_forward:
+        if block_forward is not None and 0 < block_capacity <= block_forward:
             raise ValueError(
                 "max_buffer_size should greater than block_forward * block_size, "
                 "got: max_buffer_size=%s, block_size=%s, block_forward=%s"
@@ -118,9 +243,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._max_retries = max_retries
         self._block_size = block_size
         self._block_capacity = block_capacity  # Max number of blocks
-
-        # Number of blocks every prefetch, which should be smaller than block_capacity
-        self._block_forward: int = block_forward
+        self._policy = _PrefetchPolicy(block_size, block_capacity, block_forward)
 
         self._content_size = int(self._get_content_size())
         self._block_stop = (self._content_size + block_size - 1) // block_size
@@ -129,14 +252,14 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         self._cached_buffer = None
         self._block_index = 0  # Current block index
         self._cached_offset: Optional[int] = 0  # Pending seek within the block
-        # Only successful reads contribute to the access pattern. A caller
-        # may seek several times (for example to find EOF) before reading.
-        self._last_read_end: Optional[int] = None
-        self._pattern = _ReadPattern()
-        self._limited_until = 0
         self._resume_direct = False
 
         _logger.debug("open file: %r, mode: %s" % (self.name, self.mode))
+
+    @property
+    def _block_forward(self) -> int:
+        """Return the read-ahead window after the last successful read or seek."""
+        return self._policy.forward
 
     def _get_content_size(self):
         if isinstance(self._content_stat, StatResult):
@@ -250,11 +373,10 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         else:
             size = min(size, self._content_size - self._offset)
 
-        pattern = self._plan_read()
+        self._policy.plan_read(self._offset)
         data = self._buffer.readline(size)
         if len(data) == size or (len(data) > 0 and data[-1] == NEWLINE):
-            self._offset += len(data)
-            self._record_read(pattern)
+            self._advance_buffered(len(data))
             return data
 
         buffer = BytesIO()
@@ -266,79 +388,17 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             if buffer.tell() == size or data[-1] == NEWLINE:
                 break
 
-        self._offset += buffer.tell()
-        self._record_read(pattern)
+        self._advance_buffered(buffer.tell())
         return buffer.getvalue()
 
-    def _plan_read(self) -> _ReadPattern:
-        """Plan a read using the last successful runs between distant seeks.
+    def _advance_buffered(self, size: int) -> None:
+        """Commit a buffered read after all required blocks have arrived.
 
-        :returns: Access pattern to commit after a successful read.
+        :param size: Number of bytes consumed from the buffers.
         """
-        end = self._last_read_end
-        previous = self._pattern
-        if not self._is_auto_scaling or self._offset == end:
-            return previous
-
-        self._limited_until = 0
-        if end is None:
-            return _ReadPattern(self._offset)
-
-        block = self._block_size
-        index = self._offset // block
-        length = end - previous.start
-        # A large gap can still end in the next block, for example when
-        # selecting the first and last columns of successive row groups.
-        if abs(self._offset - end) < block:
-            jump = index - (end - 1) // block
-            if jump == 0:
-                return _ReadPattern(self._offset, adjacent_jump=previous.adjacent_jump)
-            if (
-                jump == 1
-                and previous.adjacent_jump
-                and length <= block
-                and self._block_forward < 4
-            ):
-                self._grow_window()
-            return _ReadPattern(self._offset, adjacent_jump=jump == 1)
-
-        if length >= _RECOVERY_BLOCKS * block:
-            return _ReadPattern(self._offset)
-
-        # Revisiting a small working set is different from jumping to new
-        # regions. Keep only the most recent run for each starting block.
-        start = previous.start // block
-        history = tuple(run for run in previous.history if run[0] not in (index, start))
-        if start != index:
-            history = (*history, (start, length))[-_HISTORY_SIZE:]
-        if len(history) == _HISTORY_SIZE:
-            # Limit speculation to blocks covered by the shortest recent run.
-            # Consume this allowance instead of doubling it at each boundary.
-            shortest = min(count for _, count in history)
-            last = (self._offset + shortest - 1) // block
-            self._block_forward = min(self._block_capacity - 1, last - index)
-            self._limited_until = self._offset + _RECOVERY_BLOCKS * block
-        return _ReadPattern(self._offset, history=history)
-
-    def _record_read(self, pattern: _ReadPattern, *, direct: bool = False) -> None:
-        """Record the completed run without counting seeks or failed reads.
-
-        :param pattern: Access pattern selected for this read.
-        :param direct: Whether the next contiguous read can resume mid-block.
-        """
-        self._last_read_end = self._offset
-        if pattern.history and self._offset - pattern.start >= (
-            _RECOVERY_BLOCKS * self._block_size
-        ):
-            pattern = _ReadPattern(pattern.start)
-        self._pattern = pattern
-        self._resume_direct = direct
-
-    def _grow_window(self) -> None:
-        """Double read-ahead while reserving one slot for the demand block."""
-        self._block_forward = min(
-            self._block_capacity - 1, max(1, self._block_forward * 2)
-        )
+        self._offset += size
+        self._resume_direct = False
+        self._policy.record_read(self._offset)
 
     def _read(self, size: int) -> bytes:
         """Read a range without caching it.
@@ -377,18 +437,11 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
 
         size = min(len(buffer), self._content_size - self._offset)
         origin = self._offset
-        pattern = self._plan_read()
-        direct = (
-            pattern.direct(origin, size, self._block_size)
-            if self._is_auto_scaling
-            else self._block_forward == 0
-        )
-
+        self._policy.plan_read(origin)
         if not self._block_capacity or (
-            direct and not self._has_cached_block(self._offset // self._block_size)
+            self._policy.direct(origin, size)
+            and not self._has_cached_block(origin // self._block_size)
         ):
-            if self._is_auto_scaling:
-                self._block_forward = 0
             count = 0
             try:
                 # Chunk large reads to bound temporary memory. A memoryview
@@ -409,8 +462,9 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
                 # its read, including for a retry after an ETag change.
                 self.seek(origin)
                 raise
-            if count and self._is_auto_scaling:
-                self._record_read(pattern, direct=True)
+            if count:
+                self._policy.record_read(self._offset, direct=True)
+                self._resume_direct = self._policy.automatic
             return count
 
         data = self._buffer.read(size)
@@ -422,8 +476,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
             buffer[offset : offset + len(data)] = data
             offset += len(data)
 
-        self._offset += offset
-        self._record_read(pattern)
+        self._advance_buffered(offset)
         return size
 
     @property
@@ -467,7 +520,9 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
                 self._cached_offset = None
                 return buffer
             # Only extend the prefetch window on entry to a block.
-            ahead = self._block_forward if self._cached_offset is not None else 0
+            ahead = (
+                self._policy.planned_forward if self._cached_offset is not None else 0
+            )
             stop = min(self._block_index + max(0, ahead) + 1, self._block_stop)
             for index in range(self._block_index, stop):
                 self._submit_future(index)
@@ -484,14 +539,9 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
     @property
     def _next_buffer(self) -> BytesIO:
         """Advance after consuming the current block and grow adaptive lookahead."""
-        previous_forward = self._block_forward
         self._block_index += 1
         self._cached_offset = 0
-        if self._is_auto_scaling:
-            if self._block_index * self._block_size < self._limited_until:
-                self._block_forward = max(0, self._block_forward - 1)
-            else:
-                self._grow_window()
+        self._policy.next_block(self._block_index)
         try:
             return self._buffer
         except BaseException:
@@ -501,7 +551,6 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
                 self._offset, self._block_size
             )
             self._cached_buffer = None
-            self._block_forward = previous_forward
             raise
 
     def _has_cached_block(self, index: int) -> bool:
@@ -517,10 +566,7 @@ class BasePrefetchReader(Readable[bytes], Seekable, ABC):
         :param index: Logical index of the target block.
         :param offset: Byte offset inside that block.
         """
-        if self._is_auto_scaling and not (
-            self._block_index <= index <= self._block_index + self._block_forward
-        ):
-            self._block_forward = 0
+        self._policy.seek(self._block_index, index)
         if self._block_capacity and index != self._block_index:
             # Even inside the window, skipped queued blocks can delay the
             # requested block on a busy pool. Running and cached blocks survive.
