@@ -1,134 +1,181 @@
-"""预取测速输入与工作负载的独立内容校验。"""
+"""核对预取基准的固定访问顺序及实际读取内容。"""
 
 import hashlib
-import json
+import os
+import shutil
 import struct
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
+from scripts.benchmark.s3_prefetch_reader_test import prefetch_workloads as workloads
 from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import (
-    WORKLOADS,
+    PARQUET_RANDOM_GROUPS,
+    TXT_RANDOM_PAGES,
+    ZIP_IMAGE_COUNT,
+    ZIP_RANDOM_IMAGE_IDS,
     generate_fixtures,
-    generate_hdf5,
     generate_parquet,
     generate_zip_images,
     run_workload,
+    stage_fixtures,
+)
+from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
+    _write_pdf,
+    generate_media,
+    mp4_box_offsets,
 )
 
 
-def test_deterministic_fixtures(tmp_path: Path) -> None:
-    """验证相同种子可重建所有样本及 JSONL 行边界。"""
-    first = generate_fixtures(tmp_path / "first", 4101, seed=7, block_size=128)
-    second = generate_fixtures(tmp_path / "second", 4101, seed=7, block_size=128)
-    assert {k: v.read_bytes() for k, v in first.items()} == {
-        k: v.read_bytes() for k, v in second.items()
-    }
-    data = first["records.jsonl"].read_bytes()
-    lines = data.splitlines(keepends=True)
-    assert len(lines[0]) == 128 and lines[0].endswith(b"\n")
-    assert len(lines[1]) > 2 * 128
-    assert data[255:258] == "测".encode() and not data.endswith(b"\n")
-    for expected_id, line in enumerate(lines):
-        assert json.loads(line)["id"] == expected_id
-    with pytest.raises(FileExistsError):
-        generate_fixtures(tmp_path / "first", 4101, seed=8)
+def test_txt_scan_and_preview(tmp_path: Path) -> None:
+    """核对预览、跨块扫描、短尾块和输入校验。
 
-
-def test_workloads_match_fixture_data(tmp_path: Path) -> None:
-    """用独立构造的字节基线验证读取、阶段与格式对照。"""
-    files = generate_fixtures(tmp_path, 16391, block_size=128)
-
-    def open_file(name: str) -> BytesIO:
-        return BytesIO(files[name].read_bytes())
-
-    def digest(payload: bytes) -> str:
-        return hashlib.sha256(payload).hexdigest()
-
-    txt = files["data.txt"].read_bytes()
-    data = files["data.bin"].read_bytes()
-    expected = {
-        "open": digest(b""),
-        "zero": digest(b""),
-        "head": digest(txt[:4096]),
-        "head-byte": digest(txt[:1]),
-        "tail": digest(data[-4096:]),
-        "txt": digest(txt),
-        "jsonl": digest(files["records.jsonl"].read_bytes()),
-        "multi-reader": digest(data[:1] + data[:2] + data[1:2]),
-        "sequential-small": digest(data[: 16 * 128]),
-    }
-    results = {}
-    for name, required in WORKLOADS.items():
-        if not files.keys() >= set(required):
-            continue
-        phases = []
-        results[name] = run_workload(
-            name, open_file, chunk_size=39, block_size=128, mark=phases.append
+    :param tmp_path: 用于生成小型 TXT 样本。
+    """
+    generate_fixtures(tmp_path, size=16391, seed=7)
+    path = tmp_path / "data.txt"
+    data = path.read_bytes()
+    assert len(data) == 16391
+    for name, expected in (("head", data[:4096]), ("txt", data)):
+        result = run_workload(
+            name, lambda key: (tmp_path / key).open("rb"), chunk_size=39
         )
-        assert phases[0] == "open" and phases[-1] == "closed"
-        assert phases.count("first_result") == 1
-        if name.startswith("wav"):
-            assert phases.index("index_ready") < phases.index("first_result")
-        if name in {"random-sequential", "sequential-small"}:
-            assert "sequential_start" in phases
-    assert all(results[name] == value for name, value in expected.items())
-    assert results["pcm"] == results["wav"] != digest(b"")
-    assert results["pcm-hot"] == results["wav-hot"] != results["pcm"]
-
-
-def test_small_fixtures_and_arguments(tmp_path: Path) -> None:
-    """验证小文件、参数错误及可选格式的选择边界。"""
-    files = generate_fixtures(tmp_path / "small", 256, block_size=65536)
-    for name, required in WORKLOADS.items():
-        if not files.keys() >= set(required):
-            continue
-        assert len(run_workload(name, lambda key: files[key].open("rb"))) == 64
+        assert result == hashlib.sha256(expected).hexdigest()
+    with pytest.raises(ValueError, match="512 MiB"):
+        run_workload("txt-random", lambda key: path.open("rb"))
     with pytest.raises(ValueError, match="size"):
-        generate_fixtures(tmp_path, 32)
+        generate_fixtures(tmp_path, size=0)
+    with pytest.raises(FileExistsError):
+        generate_fixtures(tmp_path, size=256)
     with pytest.raises(ValueError, match="unknown"):
-        run_workload("unknown", lambda name: BytesIO())
+        run_workload("unknown", lambda key: BytesIO())
     with pytest.raises(ValueError, match="positive"):
-        run_workload("open", lambda name: BytesIO(), chunk_size=0)
+        run_workload("txt", lambda key: BytesIO(), chunk_size=0)
 
 
-def test_optional_pdf_text_workload(tmp_path: Path) -> None:
-    """用真实解析器核对生成 PDF 的页序和文本。"""
+def test_txt_random_order(tmp_path: Path) -> None:
+    """用稀疏文件校验每次只读取一个块内的 4 KiB。
+
+    :param tmp_path: 存放带页号的稀疏文件。
+    """
+    assert len(TXT_RANDOM_PAGES) == len({p // 2048 for p in TXT_RANDOM_PAGES}) == 32
+    assert all(0 <= p < 512 * 256 for p in TXT_RANDOM_PAGES)
+    expected = hashlib.sha256()
+    with (tmp_path / "data.txt").open("wb") as stream:
+        for page in TXT_RANDOM_PAGES:
+            stream.seek(page * 4096)
+            block = struct.pack("<I", page) * 1024
+            stream.write(block)
+            expected.update(block)
+    result = run_workload("txt-random", lambda key: (tmp_path / key).open("rb"))
+    assert result == expected.hexdigest()
+
+
+def test_fixture_publish_conflict_and_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """发布遇到冲突时保留并发写入的内容。
+
+    :param tmp_path: 用于模拟发布冲突的临时目录。
+    :param monkeypatch: 在第二个文件发布时注入并发写入。
+    """
+    link = os.link
+    replacement = tmp_path / "data.txt"
+    collision = tmp_path / "document.pdf"
+    names = (replacement.name, collision.name)
+
+    def link_with_conflict(source: Path, target: Path) -> None:
+        """在目标路径上创建其他写入者的文件。
+
+        :param source: 暂存路径。
+        :param target: 要发布的路径。
+        """
+        if target == collision:
+            replacement.unlink()
+            replacement.write_bytes(b"replaced")
+            collision.write_bytes(b"created")
+        link(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", link_with_conflict)
+        with pytest.raises(FileExistsError), stage_fixtures(tmp_path, names) as paths:
+            for path in paths.values():
+                path.write_bytes(b"first")
+    assert replacement.read_bytes() == b"replaced"
+    assert collision.read_bytes() == b"created"
+    replacement.unlink()
+    collision.unlink()
+    with stage_fixtures(tmp_path, names) as paths:
+        for path in paths.values():
+            path.write_bytes(b"retry")
+    assert {p.name for p in tmp_path.iterdir()} == set(names)
+
+
+def test_zip_sequential(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """校验扫描按归档顺序读取所有图片。
+
+    :param tmp_path: 临时 ZIP 样本目录。
+    :param monkeypatch: 缩小图片数量。
+    """
+    monkeypatch.setattr(workloads, "ZIP_IMAGE_COUNT", 10)
+    generate_zip_images(tmp_path)
+    expected = b"".join(
+        b"P6\n38 46\n255\n" + i.to_bytes(3, "big") * (38 * 46) for i in range(10)
+    )
+    digest = run_workload("zip-sequential", lambda key: (tmp_path / key).open("rb"))
+    assert digest == hashlib.sha256(expected).hexdigest()
+
+
+def test_zip_random_replays_fixed_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """校验固定的 32 张图片及对第一张图片的回读。
+
+    :param tmp_path: 仅含目标图片的 ZIP 样本目录。
+    :param monkeypatch: 将归档成员数检查限制到测试样本。
+    """
+    ids = ZIP_RANDOM_IMAGE_IDS
+    assert len(ids) == len(set(ids)) == 32
+    assert all(0 <= i < ZIP_IMAGE_COUNT for i in ids)
+    assert ids != tuple(sorted(ids))
+    monkeypatch.setattr(workloads, "ZIP_IMAGE_COUNT", len(ids))
+    with ZipFile(tmp_path / "small-images.zip", "w") as archive:
+        for i in sorted(ids):
+            archive.writestr(f"images/{i:06d}.ppm", i.to_bytes(3, "big"))
+    expected = b"".join(i.to_bytes(3, "big") for i in (*ids, ids[0]))
+    digest = run_workload("zip-random", lambda key: (tmp_path / key).open("rb"))
+    assert digest == hashlib.sha256(expected).hexdigest()
+
+
+def test_pdf_pages(tmp_path: Path) -> None:
+    """用真实解析器核对顺序和跳读的页码及文本。
+
+    :param tmp_path: 小型 PDF 样本目录。
+    """
     pytest.importorskip("pypdf")
-    from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
-        _write_pdf,
-    )
-
-    pdf = tmp_path / "document.pdf"
-    _write_pdf(pdf, 1024)
-    records = [
-        struct.pack("<I", i) + f"PREFETCH-PAGE-{i + 1:03d}".encode()
-        for i in (0, 47, 6, 47)
-    ]
-    assert run_workload("pdf", lambda name: (tmp_path / name).open("rb")) == (
-        hashlib.sha256(b"".join(records)).hexdigest()
-    )
+    _write_pdf(tmp_path / "document.pdf", 32)
+    for name, pages in (("pdf", (0, 47, 6, 47)), ("pdf-sequential", range(64))):
+        expected = b"".join(
+            struct.pack("<I", i) + f"PREFETCH-PAGE-{i + 1:03d}".encode() for i in pages
+        )
+        actual = run_workload(name, lambda key: (tmp_path / key).open("rb"))
+        assert actual == hashlib.sha256(expected).hexdigest()
 
 
-def test_optional_mp4_seek_matches_sequential_decode(tmp_path: Path) -> None:
-    """用顺序解码的 PTS 和像素校验两种布局上的真实跳转结果。"""
-    import shutil
+def test_mp4_seek_matches_sequential_decode(tmp_path: Path) -> None:
+    """用顺序解码的 PTS 和像素校验两种布局及跳帧顺序。
 
+    :param tmp_path: 测试用短视频目录。
+    """
     av = pytest.importorskip("av")
     if shutil.which("ffmpeg") is None:
         pytest.skip("requires ffmpeg with libx264")
-    from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import _pixels
-    from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
-        generate_media,
-        mp4_box_offsets,
-    )
-
-    files = generate_media(tmp_path)
+    files = generate_media(tmp_path, small=True)
     tail = files["video-tail.mp4"]
-    head = files["video-faststart.mp4"]
     tail_boxes = mp4_box_offsets(tail)
-    head_boxes = mp4_box_offsets(head)
+    head_boxes = mp4_box_offsets(files["video-faststart.mp4"])
     assert tail_boxes["mdat"] < tail_boxes["moov"]
     assert head_boxes["moov"] < head_boxes["mdat"]
     with av.open(str(tail)) as container:
@@ -136,128 +183,72 @@ def test_optional_mp4_seek_matches_sequential_decode(tmp_path: Path) -> None:
         targets = [
             (stream.start_time or 0) + stream.duration * n // 10 for n in (8, 1, 6)
         ]
-        frames = [(f.pts, _pixels(f)) for f in container.decode(stream)]
+        frames = [(f.pts, workloads._pixels(f)) for f in container.decode(stream)]
     expected = [frames[0][1]]
     for target in targets:
         selected = [pixels for pts, pixels in frames if pts >= target][:8]
         assert len(selected) == 8
         expected.extend(selected)
     digest = hashlib.sha256(b"".join(expected)).hexdigest()
+    full = hashlib.sha256(b"".join(p for _, p in frames)).hexdigest()
     for name in ("mp4-tail", "mp4-faststart"):
         assert run_workload(name, lambda key: files[key].open("rb")) == digest
-
-
-def test_fixture_publish_conflict_and_retry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """发布中遇到并发写入，只回滚本轮创建且仍指向原样本的文件。"""
-    import os
-
-    link = os.link
-    replacement = tmp_path / "data.bin"
-    collision = tmp_path / "records.jsonl"
-
-    def link_with_conflict(source: Path, target: Path) -> None:
-        if target == collision:
-            replacement.unlink()
-            replacement.write_bytes(b"replaced by another writer")
-            collision.write_bytes(b"created by another writer")
-        link(source, target)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "link", link_with_conflict)
-        with pytest.raises(FileExistsError):
-            generate_fixtures(tmp_path, size=256)
-
-    assert set(tmp_path.iterdir()) == {replacement, collision}
-    assert replacement.read_bytes() == b"replaced by another writer"
-    assert collision.read_bytes() == b"created by another writer"
-    replacement.unlink()
-    collision.unlink()
-    files = generate_fixtures(tmp_path, size=256)
-    assert set(tmp_path.iterdir()) == set(files.values())
-
-
-def test_zip_reads_one_named_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """核对目标成员像素与阶段顺序，限制每次查询只打开一个成员。"""
-    from zipfile import ZipFile
-
-    monkeypatch.setattr(
-        "scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads.ZIP_IMAGE_COUNT",
-        10,
-    )
-    generate_zip_images(tmp_path)
-    opened = []
-    original_open = ZipFile.open
-
-    def observe_open(
-        self: ZipFile, name: str, mode: str = "r", pwd: bytes | None = None
-    ) -> object:
-        opened.append(name)
-        return original_open(self, name, mode, pwd)
-
-    monkeypatch.setattr(ZipFile, "open", observe_open)
-    phases = []
-    digest = run_workload(
-        "zip-one-image", lambda key: (tmp_path / key).open("rb"), mark=phases.append
-    )
-    assert opened == ["images/000005.ppm"]
-    assert phases == ["open", "index_ready", "first_result", "closed"]
-    assert (
-        digest
-        == hashlib.sha256(b"P6\n16 16\n255\n" + bytes([0, 0, 5]) * 256).hexdigest()
-    )
-
-
-def test_hdf5_window_values_and_phases(tmp_path: Path) -> None:
-    """用绝对坐标独立校验切片内容，以及同一句柄上的第二次读取。"""
-    h5py = pytest.importorskip("h5py")
-    generate_hdf5(tmp_path)
-    with h5py.File(tmp_path / "array.h5", "r") as archive:
-        array = archive["pixels"]
-        assert array.shape == (4096, 4096)
-        assert array.chunks == (256, 256) and array.compression == "gzip"
-    for name, start, repeats in (
-        ("hdf5-aligned", 0, 1),
-        ("hdf5-cross", 128, 1),
-        ("hdf5-repeat", 128, 2),
-    ):
-        phases = []
-        digest = run_workload(
-            name, lambda key: (tmp_path / key).open("rb"), mark=phases.append
+        assert (
+            run_workload(name + "-sequential", lambda key: files[key].open("rb"))
+            == full
         )
-        values = b"".join(
-            struct.pack("<I", row * 4096 + col)
-            for row in range(start, start + 256)
-            for col in range(start, start + 256)
-        )
-        assert digest == hashlib.sha256(values * repeats).hexdigest()
-        expected = ["open", "dataset_ready", "first_result"]
-        if repeats == 2:
-            expected.extend(["repeat_start", "repeat_done"])
-        assert phases == [*expected, "closed"]
 
 
-def test_parquet_queries(tmp_path: Path) -> None:
-    """Check projection and row-group selection against the full local table."""
+def test_parquet_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """验证实际访问的行组顺序、列裁剪及页脚过滤。
+
+    :param tmp_path: 小型 Parquet 样本目录。
+    :param monkeypatch: 记录 PyArrow 读取的行组编号。
+    """
     pq = pytest.importorskip("pyarrow.parquet")
-    generate_parquet(tmp_path)
+    assert sorted(PARQUET_RANDOM_GROUPS) == list(range(32))
+    assert PARQUET_RANDOM_GROUPS != tuple(range(32))
+    rows = 16
+    generate_parquet(tmp_path, rows_per_group=rows)
     table = pq.read_table(tmp_path / "wide.parquet").combine_chunks()
-    rows = 8192
-    assert table.num_rows == rows * 8
-    for name in ("parquet-all", "parquet-columns", "parquet-groups"):
-        columns = table.column_names if name == "parquet-all" else ["row_id", "value"]
-        groups = (0, 7) if name == "parquet-groups" else range(8)
+    assert table.num_rows == rows * 32 and table.num_columns == 16
+    read_group = pq.ParquetFile.read_row_group
+    seen = []
+
+    def record_group(self: object, i: int, **options: object) -> object:
+        """记录调用参数并读取真实数据。
+
+        :param self: PyArrow 文件对象。
+        :param i: 行组编号。
+        :param options: 列选择和并发选项。
+        :returns: 指定的行组。
+        """
+        seen.append(i)
+        return read_group(self, i, **options)
+
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", record_group)
+    projected = ["row_id", "value"]
+    for name, groups, columns in (
+        ("parquet-all", range(32), table.column_names),
+        ("parquet-random", PARQUET_RANDOM_GROUPS, table.column_names),
+        ("parquet-columns", range(32), projected),
+        ("parquet-groups", [0, 31], projected),
+    ):
         expected = hashlib.sha256()
         for group in groups:
             for column in columns:
                 values = table[column].slice(rows * group, rows)
                 expected.update(values.to_numpy().tobytes())
-        phases = []
-        actual = run_workload(
-            name, lambda key: (tmp_path / key).open("rb"), mark=phases.append
-        )
+        seen.clear()
+        actual = run_workload(name, lambda key: (tmp_path / key).open("rb"))
+        assert seen == list(groups)
         assert actual == expected.hexdigest()
-        assert phases.index("footer_ready") < phases.index("first_result")
+
+    # 缺少统计信息时必须报错，防止退化为直接选择首尾行组。
+    pq.write_table(
+        table, tmp_path / "wide.parquet", row_group_size=rows, write_statistics=False
+    )
+    seen.clear()
+    with pytest.raises(ValueError, match="min/max"):
+        run_workload("parquet-groups", lambda key: (tmp_path / key).open("rb"))
+    assert not seen

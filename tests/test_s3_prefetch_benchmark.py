@@ -1,207 +1,265 @@
-"""核对测速脚本在本地和通过 S3 客户端运行时的结果与计量口径。"""
+"""校验预取基准的三项统计、版本轮换和离线报告。"""
 
-import argparse
+import hashlib
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from botocore.client import BaseClient
 
 from megfile import smart_open
-from megfile.config import READER_BLOCK_SIZE, READER_MAX_BUFFER_SIZE
+from scripts.benchmark.s3_prefetch_reader_test import s3_prefetch
 from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import (
     WORKLOADS,
     generate_fixtures,
-    generate_zip_images,
-    run_workload,
 )
-from scripts.benchmark.s3_prefetch_reader_test.s3_prefetch import main, run_trial
+from scripts.benchmark.s3_prefetch_reader_test.report import (
+    REPORT,
+    VERSIONS,
+    render_report,
+    summarize,
+)
+from scripts.benchmark.s3_prefetch_reader_test.s3_prefetch import (
+    METRICS,
+    LocalRanges,
+    MeteredClient,
+    main,
+    run_trial,
+)
 from tests.test_s3 import s3_empty_client  # noqa: F401
 
 
-@pytest.mark.parametrize("remote", [False, True])
+def test_prepare_failure_preserves_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """缺少媒体依赖时，之前生成的临时样本不影响重试。
+
+    :param tmp_path: 预先存放其他文件的目录。
+    :param monkeypatch: 用小型样本模拟最后一步生成失败。
+    """
+    other = tmp_path / "notes.txt"
+    other.write_bytes(b"keep")
+    monkeypatch.setattr(sys, "argv", ["benchmark", "prepare", str(tmp_path)])
+    monkeypatch.setattr(
+        s3_prefetch,
+        "generate_fixtures",
+        lambda directory, seed: generate_fixtures(directory, size=512, seed=seed),
+    )
+    monkeypatch.setattr(s3_prefetch, "generate_zip_images", Mock())
+    monkeypatch.setattr(s3_prefetch, "generate_parquet", Mock())
+    monkeypatch.setattr(
+        s3_prefetch, "generate_media", Mock(side_effect=FileNotFoundError("ffmpeg"))
+    )
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        main()
+    assert list(tmp_path.iterdir()) == [other]
+    assert other.read_bytes() == b"keep"
+
+
+def test_request_and_byte_counts(tmp_path: Path) -> None:
+    """合并 HEAD 和 GET，按实际消费的字节计算重复及部分下载。
+
+    :param tmp_path: 模拟 S3 的本地目录。
+    """
+    (tmp_path / "data.txt").write_bytes(b"abcdefgh")
+    client = MeteredClient(LocalRanges(tmp_path))
+    obj = {"Bucket": "test", "Key": "data.txt"}
+    client.head_object(**obj)
+    body = client.get_object(**obj, Range="bytes=2-5")["Body"]
+    assert body.read(2) == b"cd"
+    body.close()
+    assert client.get_object(**obj, Range="bytes=2-5")["Body"].read() == b"cdef"
+    assert client.requests == 3
+    assert client.download_bytes == 6
+
+
+@pytest.mark.parametrize("lazy", [False, True])
 def test_prefetch_trial(
     tmp_path: Path,
     s3_empty_client: BaseClient,
-    remote: bool,
     monkeypatch: pytest.MonkeyPatch,
+    lazy: bool,
 ) -> None:
-    """核对冷打开 ZIP 目录和按名读取单个成员的阶段计数。"""
-    monkeypatch.setattr(
-        "scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads.ZIP_IMAGE_COUNT",
-        10,
-    )
-    generate_zip_images(tmp_path)
-    key = "small-images.zip"
-    prefix = "s3://benchmark/fixtures" if remote else None
-    if remote:
-        s3_empty_client.create_bucket(Bucket="benchmark")
-        s3_empty_client.put_object(
-            Bucket="benchmark",
-            Key=f"fixtures/{key}",
-            Body=(tmp_path / key).read_bytes(),
-        )
-    args = argparse.Namespace(
-        directory=tmp_path,
-        s3_prefix=prefix,
-        workers=1,
-        strategy="no-cache",
-        max_buffer_size=2048,
-        block_size=128,
-        seed=42,
-        chunk_size=4096,
-        share_cache=False,
-        trace=False,
-        rtt_ms=0,
-    )
-    expected = run_workload(
-        "zip-one-image", lambda key: (tmp_path / key).open("rb"), block_size=128
-    )
-    result = run_trial(args, "zip-one-image", expected)
-    assert "trace" not in result and "coverage" not in result
-    assert result["sha256"] == expected
-    assert result["head"] == 1
-    assert result["amplification"] == 1
-    assert result["get"] > 2
-    assert set(result["keys"]) == {f"fixtures/{key}" if remote else key}
-    phases = result["phases"]
-    assert (
-        phases["open"]["ms"]
-        <= phases["index_ready"]["ms"]
-        <= phases["first_result"]["ms"]
-    )
-    assert result["phases"]["closed"]["keys"] == result["keys"]
-    with pytest.raises(ValueError, match="differs"):
-        run_trial(args, "zip-one-image", "incorrect digest")
+    """校验真实读取器的三项指标、摘要和客户端复用。
 
-
-def test_trace_counts_distinct_consumed_and_downloaded_ranges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """两个句柄重复取回首块，消费并集只含前两个字节。"""
-    monkeypatch.setattr("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
-    files = generate_fixtures(tmp_path, size=1024, block_size=32)
-    args = argparse.Namespace(
-        directory=tmp_path,
-        s3_prefix=None,
-        workers=1,
-        strategy="zero-forward",
-        max_buffer_size=64,
-        block_size=32,
-        seed=42,
-        chunk_size=64,
-        share_cache=False,
-        trace=True,
-        rtt_ms=0,
-    )
-    expected = run_workload("multi-reader", lambda key: files[key].open("rb"))
-    result = run_trial(args, "multi-reader", expected)
-    assert result["coverage"] == {
-        "data.bin": {
-            "unique_download_bytes": 32,
-            "unique_read_bytes": 2,
-            "repeat_download_bytes": 32,
-            "unused_download_bytes": 30,
-        }
-    }
-    events = result["trace"]
-    assert all(e["key"] == "data.bin" and e["start_ms"] <= e["end_ms"] for e in events)
-    gets = [e for e in events if e["op"] == "get"]
-    assert [e["range"] for e in gets] == ["bytes=0-31", "bytes=0-31"]
-    bodies = [e for e in events if e["op"] == "body"]
-    assert [e["request_id"] for e in bodies] == [e["id"] for e in gets]
-    assert [(e["offset"], e["length"]) for e in bodies] == [(0, 32), (0, 32)]
-    reads = [e for e in events if e["op"] == "read"]
-    assert [(e["offset"], e["length"]) for e in reads] == [(0, 1), (0, 2), (1, 1)]
-
-
-@pytest.mark.parametrize("share_cache", [False, True])
-def test_repeated_trials_preserve_shared_pool(
-    tmp_path: Path, s3_empty_client: BaseClient, share_cache: bool
-) -> None:
-    """同一进程连续测速后，原有句柄仍能从共享线程池跨块读取。
-
-    :param tmp_path: 本地测速样本的目录。
-    :param s3_empty_client: 独立读者使用的模拟 S3 客户端。
-    :param share_cache: 是否使用共享缓存读者。
+    :param tmp_path: 存放确定性样本的临时目录。
+    :param s3_empty_client: 本地模拟 S3 客户端。
+    :param monkeypatch: 切换打开时是否使用 HEAD。
+    :param lazy: 是否按需加载首块。
     """
-    files = generate_fixtures(tmp_path, size=256)
-    content = files["data.txt"].read_bytes()
+    monkeypatch.setattr("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", lazy)
+    generate_fixtures(tmp_path, size=8192)
+    content = (tmp_path / "data.txt").read_bytes()
+    expected = hashlib.sha256(content[:4096]).hexdigest()
     s3_empty_client.create_bucket(Bucket="benchmark")
-    s3_empty_client.put_object(Bucket="benchmark", Key="other", Body=content)
-    args = argparse.Namespace(
-        directory=tmp_path,
-        s3_prefix=None,
-        workers=0,
-        strategy="auto",
-        max_buffer_size=64,
-        block_size=16,
-        seed=42,
-        chunk_size=64,
-        share_cache=share_cache,
-        trace=False,
-        rtt_ms=0,
-    )
-    expected = run_workload("txt", lambda key: files[key].open("rb"))
-    with smart_open(
-        "s3://benchmark/other",
-        "rb",
-        block_size=args.block_size,
-        share_cache_key="other" if share_cache else None,
-    ) as reader:
-        for _ in range(2):
-            result = run_trial(args, "txt", expected)
-            assert result["download_bytes"] == len(content)
+    s3_empty_client.put_object(Bucket="benchmark", Key="samples/data.txt", Body=content)
+    prefix = "s3://benchmark/samples"
+    trial = run_trial(prefix, "head", expected)
+    assert set(trial) == {"workload", "sha256", *METRICS}
+    assert trial["workload"] == "head"
+    assert trial["sha256"] == expected
+    assert trial["elapsed_ms"] > 0
+    assert trial["requests"] == 1 + int(lazy)
+    assert trial["download_bytes"] == len(content)
+    with pytest.raises(ValueError, match="differs"):
+        run_trial(prefix, "head", "incorrect")
+    with smart_open(f"{prefix}/data.txt", "rb", block_size=256) as reader:
         assert reader.read() == content
 
 
-def test_default_geometry_preserves_audio_queries(
+def test_case_order_and_process_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Verify the CLI reader defaults and keep audio probes independent of them.
+    """校验两版的先后顺序，以及每项本地基准的一致性。
 
-    :param tmp_path: Directory for the deterministic audio fixture.
-    :param monkeypatch: Set the arguments passed to the benchmark entry point.
-    :param capsys: Capture the runner's JSON Lines output.
+    :param tmp_path: 样本和对照版本目录。
+    :param monkeypatch: 用本地断言替代独立子进程。
+    :param capsys: 读取脚本输出的原始记录。
     """
-    generate_fixtures(tmp_path, size=2 * 1024**2)
-    args = ["benchmark", "run", str(tmp_path), "--workload", "pcm"]
-    digests = []
-    for overrides in ([], ["--block-size", "131072"]):
-        monkeypatch.setattr(sys, "argv", args + overrides)
-        main()
-        config, trial, _ = map(json.loads, capsys.readouterr().out.splitlines())
-        assert config["block_size"] == (131072 if overrides else READER_BLOCK_SIZE)
-        assert config["max_buffer_size"] == READER_MAX_BUFFER_SIZE
-        assert config["strategy"] == "auto"
-        assert config["workers"] == 0
-        assert trial["read_bytes"] == 24 * 64
-        digests.append(trial["sha256"])
-    assert digests[0] == digests[1]
+    baseline = tmp_path / "base"
+    (baseline / "megfile").mkdir(parents=True)
+    (baseline / "megfile/__init__.py").touch()
+    generate_fixtures(tmp_path, size=8192)
+    sample = (tmp_path / "data.txt").read_bytes()
+    monkeypatch.setattr(s3_prefetch, "READER_LAZY_PREFETCH", False)
+    paths = []
+
+    def trial(root: Path, prefix: str, name: str, expected: str) -> dict:
+        """核对传递给独立进程的参数。
+
+        :param root: 指定的读取器源码目录。
+        :param prefix: 对象前缀。
+        :param name: 测试项名称。
+        :param expected: 本地摘要。
+        :returns: 用于核对轮换顺序的记录。
+        """
+        paths.append(root)
+        assert prefix == "s3://benchmark"
+        assert (
+            expected
+            == hashlib.sha256(sample[:4096] if name == "head" else sample).hexdigest()
+        )
+        return {"workload": name}
+
+    monkeypatch.setattr(s3_prefetch, "_isolated_trial", trial)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark",
+            "run",
+            str(tmp_path),
+            "--s3-prefix",
+            "s3://benchmark",
+            "--baseline",
+            str(baseline),
+            "--workload",
+            "head",
+            "txt",
+            "--repeat",
+            "2",
+        ],
+    )
+    main()
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["label"] for r in records] == [
+        "5.1",
+        "6.0",
+        "6.0",
+        "5.1",
+        "6.0",
+        "5.1",
+        "5.1",
+        "6.0",
+    ]
+    assert [p == baseline for p in paths] == [r["label"] == "5.1" for r in records]
+    assert [r["iteration"] for r in records] == [1] * 4 + [2] * 4
 
 
-def test_report_language() -> None:
-    """Check the English report, including chart labels embedded in JSON and JS."""
-    report = Path(__file__).resolve().parents[1] / "docs" / "s3-prefetch-benchmark.html"
-    html = report.read_text(encoding="utf-8")
+def _trials() -> list[dict]:
+    """生成各指标中位数落在不同轮次的完整测试数据。
+
+    :returns: 两个版本各三轮的原始记录。
+    """
+    return [
+        dict(
+            type="trial",
+            label=version,
+            workload=name,
+            iteration=i + 1,
+            sha256="a" * 64,
+            elapsed_ms=[1, 3, 2][i],
+            requests=[2, 1, 3][i],
+            download_bytes=[10, 20, 30][i],
+        )
+        for name in WORKLOADS
+        for version in VERSIONS
+        for i in range(3)
+    ]
+
+
+def test_summary_rejects_invalid_trials() -> None:
+    """确保不完整、重复、摘要不一致的记录不会进入正式报告。"""
+    trials = _trials()
+    with pytest.raises(ValueError, match="missing"):
+        summarize(trials[:-1])
+    with pytest.raises(ValueError, match="duplicate"):
+        summarize([*trials, trials[0]])
+    trials[-1]["sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="digest mismatch"):
+        summarize(trials)
+
+
+def _measurements(path: Path) -> dict:
+    """从离线 HTML 中提取嵌入的数据。
+
+    :param path: 报告位置。
+    :returns: 测量日期、版本及表格内容。
+    """
+    html = path.read_text(encoding="utf-8")
+    payload = html.split('<script type="application/json" id="measurements">', 1)[1]
+    return json.loads(payload.split("</script>", 1)[0])
+
+
+def test_render_report(tmp_path: Path) -> None:
+    """验证中位数并确保每个指标独立计算。
+
+    :param tmp_path: 测试数据和生成报告的临时目录。
+    """
+    raw = tmp_path / "trials.jsonl"
+    raw.write_text("\n".join(map(json.dumps, _trials())), encoding="utf-8")
+    output = tmp_path / "report.html"
+    render_report(raw, output, "abcdef0", date(2026, 12, 15))
+    report = _measurements(output)
+    assert report["date"] == "2026-12-15"
+    assert report["revision"] == "abcdef0"
+    for row in report["rows"]:
+        assert row["elapsed_ms"] == [2, 2]
+        assert row["requests"] == [2, 2]
+        assert row["download_bytes"] == [20, 20]
+
+
+def test_published_report() -> None:
+    """确保英文报告只对比一个网络环境下两版的 15 项测试、3 个指标。"""
+    html = REPORT.read_text(encoding="utf-8")
     assert '<html lang="en">' in html
     assert not re.search(r"[\u4e00-\u9fff]", html)
-
-
-def test_report_has_four_measured_series() -> None:
-    """Check the offline chart data for both versions on both network profiles."""
-    report = Path(__file__).resolve().parents[1] / "docs" / "s3-prefetch-benchmark.html"
-    html = report.read_text(encoding="utf-8")
-    payload = html.split('<script type="application/json" id="measurements">', 1)[1]
-    rows = json.loads(payload.split("</script>", 1)[0])
-    assert {row["workload"] for row in rows} == set(WORKLOADS)
+    assert "20 ms" in html and "10 Gbit/s" in html
+    assert "unrestricted" not in html.lower()
+    assert re.findall(r'data-key="([a-z_]+)"', html) == [
+        "elapsed_ms",
+        "requests",
+        "download_bytes",
+    ]
+    rows = _measurements(REPORT)["rows"]
+    assert len(rows) == 15
+    assert [row["workload"] for row in rows] == list(WORKLOADS)
     for row in rows:
-        metrics = ["first", "total", "get", "bytes"]
-        if row["workload"].startswith("mp4-"):
-            metrics.append("seek")
-        for key in metrics:
-            assert len(row[key]) == 4
-            assert all(value >= 0 for value in row[key])
-        assert all(first <= total for first, total in zip(row["first"], row["total"]))
+        assert set(row) == {"workload", *METRICS}
+        for key in METRICS:
+            assert len(row[key]) == 2
+            assert all(value > 0 for value in row[key])

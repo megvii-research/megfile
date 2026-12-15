@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the prefetch reader works · megfile</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #17342f; --muted: #516961; --edge: #d5e1dc; --green: #096c53;
+  --blue: #375ab4; --amber: #c85615; --mint: #d9eee5; --paper: #f5f8f6;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font: 15px/1.5 system-ui, sans-serif;
+  color: var(--ink); background: var(--paper);
+}
+* { box-sizing: border-box; }
+body, p, h1, h2, h3, dl, dd { margin: 0; }
+main { max-width: 1040px; margin: auto; padding: 32px 32px 48px; }
+header { margin-bottom: 24px; }
+.brand, .line, .key, .chapter, .legend, .mark { display: flex; align-items: center; }
+.line { justify-content: space-between; gap: 12px; }
+.brand { gap: 9px; font-weight: 750; font-size: 20px; letter-spacing: -.7px; }
+h1 { font-size: clamp(29px, 4.5vw, 42px); line-height: 1.15; letter-spacing: -.045em; margin: 30px 0 10px; }
+p, dt, .legend { color: var(--muted); }
+.player { --gutter: clamp(14px, 3vw, 28px); background: #fff;
+  border: 1px solid #cddcd5; border-radius: 14px; overflow: hidden; box-shadow: 0 6px 24px #193e3010; }
+.player + .player { margin-top: 32px; }
+svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.brand svg { width: 28px; height: 28px; color: var(--green); }
+.chapter { gap: 14px; padding: 12px var(--gutter); background: #123f37; color: white; }
+.chapter h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; line-height: 1.25; }
+.chapter h2 svg { color: #96e4c3; }
+.phase { margin-left: auto; font-size: 13px; color: #c6ebde; white-space: nowrap; font-variant-numeric: tabular-nums; }
+button { display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+  background: #c2f5da; color: #0b4534; border: 0; border-radius: 7px; min-width: 104px; min-height: 38px;
+  cursor: pointer; font: 650 14px system-ui, sans-serif; }
+button svg { width: 16px; height: 16px; }
+button:hover { background: white; }
+button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.timeline { display: flex; gap: 3px; height: 4px; background: white; }
+.timeline span { flex: 1; background: #deebe5; }
+.timeline .done { background: #44ba8d; }
+.caption { padding: 21px var(--gutter) 18px; }
+h3 { font-size: 21px; line-height: 1.25; letter-spacing: -.025em; }
+code { color: var(--green); white-space: nowrap; background: #edf6f1; padding: 4px 8px;
+  border-radius: 5px; font: 600 14px/1.4 var(--mono); }
+.caption p { margin-top: 7px; min-height: 3em; max-width: 84ch; }
+.diagram { background-color: #f5f9f7; background-image: radial-gradient(#dfe9e4 .8px, transparent .9px);
+  background-size: 14px 14px; padding: 17px var(--gutter); border-block: 1px solid var(--edge); }
+.key { font-size: 14px; font-weight: 650; gap: 7px; }
+.key svg { color: var(--green); }
+.demuxer { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--edge); }
+.demuxer[hidden] { display: none; }
+.demuxer .detail { font-weight: 600; color: var(--green); }
+.detail { font: 13px var(--mono); color: var(--muted); }
+.track { position: relative; margin: 23px -3px 17px; }
+.blocks { display: grid; grid-template-columns: repeat(12, 1fr); }
+.column { min-width: 0; padding: 0 3px; text-align: center; }
+.tile { border: 1px solid #b9cac3; border-radius: 6px; font: 600 15px/40px var(--mono);
+  background: white; color: #405c52; transition: background .32s, color .32s, border-color .32s; }
+.slot { border: 1px dashed #bccfc6; background: #f0f5f2; color: transparent; }
+.cached { background: var(--mint); color: #18644f; border: 1px solid #9acbb7; }
+.demand { --paint: var(--green); }
+.prefetch { --paint: var(--blue); }
+.demand .tile:first-child, .prefetch .tile:first-child { border-color: var(--paint); color: var(--paint); }
+.demand .slot, .prefetch .slot { background: var(--paint); color: white; border-color: var(--paint); }
+.hit .slot { box-shadow: inset 0 0 0 2px var(--green); }
+.lane { position: relative; height: 61px; display: grid; justify-items: center; }
+.lane::before { content: ""; height: 100%; border-left: 1px dotted #cbdad3; }
+.demand .lane::before, .prefetch .lane::before { height: calc(100% - 12px); margin-top: 4px; border-left: 2px solid var(--paint); }
+.prefetch .lane::before { border-left-style: dashed; }
+.demand .lane::after, .prefetch .lane::after { content: ""; position: absolute; bottom: 5px;
+  width: 7px; height: 7px; transform: rotate(45deg); border: solid var(--paint); border-width: 0 2px 2px 0; }
+.packet { position: absolute; width: 14px; height: 9px; border-radius: 3px; background: var(--paint);
+  box-shadow: 0 0 0 2px #f5f9f7; animation: transfer 1s ease-in-out 2 both; }
+@keyframes transfer {
+  0% { top: 0; opacity: 0; } 20%, 75% { opacity: 1; } 100% { top: calc(100% - 12px); opacity: 0; }
+}
+@keyframes arrive { from { transform: translateY(-6px); opacity: .3; } }
+@keyframes reuse { 50% { background: #93dfbc; } }
+.arrive { animation: arrive .42s .55s ease-out backwards; }
+.reuse { animation: reuse .7s ease; }
+.cursor { position: absolute; top: -14px; width: 2px; height: 59px; margin-left: -1px;
+  background: linear-gradient(var(--amber) 24px, transparent 24px 46px, var(--amber) 46px);
+  transition: left .7s ease-in-out; }
+.cursor::before { position: absolute; content: ""; left: -5px; border: 6px solid transparent; border-top: 9px solid var(--amber); }
+.read-span { position: absolute; top: 42px; height: 4px; border-radius: 2px; background: var(--amber);
+  transform-origin: left; }
+.ahead-window { position: absolute; bottom: -8px; height: 6px; border: solid var(--blue); border-width: 0 2px 2px;
+  border-radius: 0 0 3px 3px; transition: width .7s ease-in-out, left .7s ease-in-out; }
+.bypass { position: absolute; top: 55px; transform: translateX(-50%); white-space: nowrap;
+  font: 600 13px/30px var(--mono); padding: 0 10px; border: 1px solid #efbf98;
+  border-radius: 5px; background: #fff2e3; color: #93400d; }
+.legend { justify-content: center; gap: 8px 20px; margin-top: 16px; font-size: 12px; flex-wrap: wrap; }
+.mark { gap: 6px; }
+.mark::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--paint); }
+.mark.stored::before { background: var(--mint); border: 1px solid #85b8a4; }
+.mark.window::before { height: 5px; border: solid var(--blue); border-width: 0 2px 2px; border-radius: 0 0 2px 2px; }
+.mark.position::before { height: 0; width: 0; border: 6px solid transparent; border-top: 9px solid var(--amber); margin-top: 6px; }
+dl { display: grid; grid-template-columns: repeat(4,1fr); padding: 16px 0; text-align: center; }
+dl div + div { border-left: 1px solid var(--edge); }
+dt { font-size: 13px; }
+dd { margin-top: 4px; font: 650 19px/1.3 var(--mono); }
+.still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+.restart .cursor, .restart .ahead-window { transition: none; }
+footer { padding: 16px 2px 0; color: var(--muted); font-size: 14px; }
+.embedded { background: white; }
+.embedded main { padding: 0; }
+.embedded header, .embedded footer { display: none; }
+.embedded .player { box-shadow: none; }
+@media (max-width: 850px) {
+  main { padding: 20px 14px; }
+  .caption p { font-size: 14px; }
+}
+@media (max-width: 600px) {
+  .chapter { flex-wrap: wrap; gap: 8px; }
+  .chapter h2 { width: 100%; font-size: 16px; }
+  .phase { margin: 0 auto 0 0; }
+  button { min-width: 96px; min-height: 36px; }
+  .caption { padding-block: 14px; }
+  .caption .line { align-items: start; flex-direction: column-reverse; gap: 6px; }
+  .caption p { min-height: 4.5em; }
+  h3 { font-size: 18px; }
+  .key, .detail, code { font-size: 12px; }
+  .legend { gap: 4px 14px; font-size: 11px; max-width: 290px; margin-inline: auto; }
+  .column { padding: 0 1px; }
+  .tile { font-size: 12px; border-radius: 4px; }
+  .lane { height: 54px; }
+  dd { font-size: 14px; }
+  dt { font-size: 11px; }
+  dl { padding: 12px 0; }
+}
+@media (max-width: 360px) {
+  .caption p { min-height: 6em; }
+  h3 { font-size: 17px; }
+  dd { font-size: 13px; }
+  dt { font-size: 10px; }
+  .brand { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+    megfile
+  </div>
+  <h1>How the prefetch reader works</h1>
+  <p>Each example plays once and stops on its final frame. Follow the orange cursor and the blue read-ahead window.</p>
+</header>
+<noscript>Enable JavaScript to play the prefetch reader examples.</noscript>
+<div id="examples"></div>
+<template id="example">
+<section class="player still">
+  <div class="chapter">
+    <h2></h2>
+    <span class="phase" role="status"></span>
+    <button type="button"></button>
+  </div>
+  <div class="timeline" aria-hidden="true"></div>
+  <div class="caption">
+    <div class="line"><h3></h3><code></code></div>
+    <p></p>
+  </div>
+  <div class="diagram">
+    <div class="line">
+      <span class="key">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg>
+        S3 object
+      </span>
+      <span class="detail">96 MiB · 8 MiB blocks</span>
+    </div>
+    <div class="track" role="img">
+      <div class="blocks"></div>
+      <div class="read-span"></div>
+      <div class="cursor"></div>
+      <div class="ahead-window"></div>
+      <div class="bypass" hidden></div>
+    </div>
+    <div class="line">
+      <span class="key">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+        Block cache
+      </span>
+      <span class="budget detail"></span>
+    </div>
+    <div class="line demuxer" hidden>
+      <span class="key">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 9h8M8 12h8M8 15h4"/></svg>
+        MP4 demuxer
+      </span>
+      <span class="detail"></span>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span class="mark demand">Fetched</span><span class="mark prefetch">Prefetched</span>
+      <span class="mark stored">In cache</span><span class="mark window">Window</span>
+      <span class="mark position">Cursor</span>
+    </div>
+  </div>
+  <dl>
+    <div><dt>Cursor</dt><dd class="offset"></dd></div>
+    <div><dt>Read-ahead</dt><dd class="ahead"></dd></div>
+    <div><dt>Total GETs</dt><dd class="gets"></dd></div>
+    <div><dt>Downloaded</dt><dd class="downloaded"></dd></div>
+  </dl>
+</section>
+</template>
+<footer>Each step shows completed requests. The examples use five cache blocks to make eviction visible.
+The default 128 MiB cache holds sixteen 8 MiB blocks. Playback speed is illustrative.</footer>
+</main>
+<script type="application/json" id="traces">
+[
+  {
+    "id":"sequential", "name":"Automatic window growth", "preview":3, "icon":"M3 6h13M3 12h18l-4-4m4 4-4 4M3 18h10",
+    "steps":[
+      {"open":true, "ahead":0, "cache":[0],
+       "title":"Start with one block", "text":"The first GET caches block 0 and returns the object size and ETag. The cursor stays at zero."},
+      {"read":4, "ahead":0, "cache":[0],
+       "title":"Preview from memory", "text":"The first 4 MiB come from block 0. Stopping after this preview costs just one GET."},
+      {"read":8, "ahead":1, "cache":[0,1,2],
+       "title":"Cross the first boundary", "text":"The scan enters block 1. While one worker fetches it, another can fetch block 2."},
+      {"read":8, "ahead":2, "cache":[0,1,2,3,4],
+       "title":"Double the window", "text":"Block 2 is ready when the cursor reaches it. The reader fetches blocks 3 and 4 in parallel."},
+      {"read":8, "ahead":4, "cache":[3,4,5,6,7],
+       "title":"Grow to four blocks ahead", "text":"Block 4 is ready. Three GETs fill the window, evicting blocks 0–2 from the five-block cache."},
+      {"read":8, "ahead":4, "cache":[4,5,6,7,8],
+       "title":"Slide the window forward", "text":"The window has reached its limit. Moving forward one block now adds just one GET for block 8."}
+    ]
+  },
+  {
+    "id":"seek", "name":"Seeks inside and outside the window", "preview":4, "icon":"M3 6h4l10 12h4m-4-4 4 4-4 4M3 18h4l3-4m4-5 3-3h4l-4-4m4 4-4 4",
+    "steps":[
+      {"open":true, "ahead":0, "cache":[0],
+       "title":"Open at the beginning", "text":"The first GET caches block 0. Watch how a nearby seek and a distant jump affect read-ahead."},
+      {"read":20, "ahead":2, "cache":[0,1,2,3,4],
+       "title":"Build a forward window", "text":"The scan reaches block 2 and prefetches through block 4. The first 40 MiB are now cached."},
+      {"seek":26, "ahead":2, "cache":[0,1,2,3,4],
+       "title":"Seek inside the window", "text":"Block 3 is inside the window. The cursor moves without a GET, keeping two blocks of read-ahead."},
+      {"read":2, "ahead":2, "cache":[1,2,3,4,5],
+       "title":"Extend on a cache hit", "text":"Block 3 supplies the bytes. One GET adds block 5 to keep two blocks ahead. Block 0 drops out."},
+      {"seek":56, "ahead":0, "cache":[1,2,3,4,5],
+       "title":"Jump beyond the window", "text":"Block 7 is outside the window. The reader resets read-ahead to zero and keeps finished blocks."}
+    ]
+  },
+  {
+    "id":"direct", "name":"Direct reads after a jump", "preview":3, "icon":"M2 6h20M7 3v6m10-6v6M7 15h10m-3-3 3 3-3 3M2 21h20",
+    "steps":[
+      {"open":true, "ahead":0, "cache":[0],
+       "title":"Open a fresh reader", "text":"Each block holds 8 MiB. Watch what changes when a request exceeds the 16 MiB direct read limit."},
+      {"read":20, "ahead":2, "cache":[0,1,2,3,4],
+       "title":"Fill the cache", "text":"A scan through block 2 fills the cache with five blocks, including two prefetched blocks."},
+      {"seek":56, "ahead":0, "cache":[0,1,2,3,4],
+       "title":"Seek beyond the cache", "text":"Block 7 is missing. The next read can request just the bytes it needs if it fits in 16 MiB."},
+      {"read":12, "direct":[8,4], "ahead":0, "cache":[0,1,2,3,4],
+       "title":"Read 12 MiB directly", "text":"The cache is full. Two direct GETs of 8 and 4 MiB fill the output without evicting any blocks."},
+      {"seek":48, "ahead":0, "cache":[0,1,2,3,4],
+       "title":"Seek to an uncached block", "text":"The reader moves back to block 6. The direct read left the cache untouched."},
+      {"read":20, "ahead":2, "cache":[6,7,8,9,10],
+       "title":"Resume block reads", "text":"20 MiB exceeds the two-block limit for direct reads. Crossing into blocks 7 and 8 grows the window."}
+    ]
+  },
+  {
+    "id":"mp4", "name":"An MP4 index at the end of a file", "preview":2, "icon":"M3 5h18v14H3zM7 5v14M17 5v14M3 10h4m10 0h4M3 14h4m10 0h4",
+    "steps":[
+      {"open":true, "ahead":0, "cache":[0], "indexState":"Not loaded",
+       "title":"Open a video", "text":"The first GET caches the header. This example places the index in the last 2 MiB."},
+      {"seek":94, "ahead":0, "cache":[0], "indexState":"Not loaded",
+       "title":"Locate the index", "text":"The MP4 demuxer jumps to the moov box at 94 MiB. Seeking alone costs no GET."},
+      {"read":2, "direct":[2], "ahead":0, "cache":[0], "indexState":"Index parsed",
+       "title":"Parse the tail index", "text":"The demuxer keeps the index from this direct GET. Block 11 stays out of megfile’s cache."},
+      {"seek":4, "ahead":0, "cache":[0], "indexState":"Index in memory",
+       "title":"Return to the first frames", "text":"The demuxer returns to block 0. The first block is still in the reader’s cache."},
+      {"read":2, "ahead":0, "cache":[0], "indexState":"Index in memory",
+       "title":"Decode from memory", "text":"Block 0 already contains the frame bytes at 4–6 MiB. The decoder needs no extra GET."},
+      {"read":8, "ahead":1, "cache":[0,1,2], "indexState":"Index in memory",
+       "title":"Restart sequential playback", "text":"Playback crosses into block 1. The reader starts looking ahead again and fetches block 2."},
+      {"read":8, "ahead":2, "cache":[0,1,2,3,4], "indexState":"Index in memory",
+       "title":"Stay ahead of the decoder", "text":"Playback reaches block 2. The reader fetches blocks 3 and 4 for the upcoming frames."},
+      {"seek":52, "ahead":0, "cache":[0,1,2,3,4], "indexState":"Index reused",
+       "title":"Look up a later frame", "text":"The demuxer uses its parsed index to seek to 52 MiB. It skips a second trip to the tail."},
+      {"read":1, "direct":[1], "ahead":0, "cache":[0,1,2,3,4], "indexState":"Index reused",
+       "title":"Fetch just the frame data", "text":"One GET reads 1 MiB from block 6. The total still includes only one GET for the tail index."}
+    ]
+  }
+]
+</script>
+<script>
+const traces = JSON.parse(document.getElementById("traces").textContent);
+const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+const blockSize = 8;
+const blockCount = 12;
+const percent = offset => (100 * offset / (blockSize * blockCount)) + "%";
+const svg = path => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+// Each trace records settled cache snapshots. No block enters and leaves in
+// the same step, so the newly present blocks account for all cached GETs.
+function prepare(trace) {
+  let cursor = 0, previous = [], gets = 0, downloaded = 0;
+  for (const step of trace.steps) {
+    step.start = cursor;
+    step.end = step.seek ?? step.start + (step.read || 0);
+    cursor = step.end;
+    step.fetched = step.cache.filter(i => !previous.includes(i));
+    gets += step.fetched.length + (step.direct?.length || 0);
+    downloaded += step.fetched.length * blockSize + (step.direct ? step.read : 0);
+    step.gets = gets;
+    step.downloaded = downloaded;
+    previous = step.cache;
+  }
+}
+
+const icons = {
+  Play: "M6 4l13 8-13 8z",
+  Pause: "M8 5v14M16 5v14",
+  Resume: "M6 4l13 8-13 8z",
+  Replay: "M4 11a8 8 0 1 1 2 7M4 4v7h7"
+};
+
+function createExample(trace) {
+  prepare(trace);
+  const player = document.querySelector("#example").content.firstElementChild.cloneNode(true);
+  const find = selector => player.querySelector(selector);
+  const button = find("button");
+  player.id = trace.id;
+  player.setAttribute("aria-label", trace.name);
+  find("h2").innerHTML = svg(trace.icon) + trace.name;
+  const segments = trace.steps.map(() => find(".timeline").appendChild(document.createElement("span")));
+  const columns = Array.from({length: blockCount}, (_, i) => {
+    const col = document.createElement("div");
+    col.innerHTML = '<div class="tile">' + i + '</div><div class="lane"></div><div class="tile slot">' + i + '</div>';
+    find(".blocks").append(col);
+    return col;
+  });
+
+  function drawBlocks(step, animate) {
+    const {start, end, cache, fetched, direct} = step;
+    columns.forEach((col, i) => {
+      const fresh = fetched.includes(i);
+      const consumed = step.read && !direct && i * blockSize < end && (i + 1) * blockSize > start;
+      const lane = col.children[1], tile = col.lastElementChild;
+      col.className = "column";
+      tile.className = cache.includes(i) ? "tile slot cached" : "tile slot";
+      lane.replaceChildren();
+      tile.getAnimations().forEach(animation => animation.cancel());
+      if (fresh) {
+        col.classList.add(step.open || consumed ? "demand" : "prefetch");
+        if (animate && motion.matches) {
+          const packet = document.createElement("span");
+          packet.className = "packet";
+          lane.append(packet);
+          tile.classList.add("arrive");
+        }
+      } else if (consumed) {
+        col.classList.add("hit");
+        tile.classList.add("reuse");
+      }
+    });
+    find(".cursor").style.left = percent(end);
+    const span = find(".read-span");
+    span.style.left = percent(start);
+    span.style.width = percent(step.read || 0);
+    if (animate && step.read && motion.matches) {
+      span.animate([{transform: "scaleX(0)"}, {transform: "scaleX(1)"}], {duration: 700, easing: "ease-in-out"});
+    }
+    const windowStart = step.read ? Math.ceil(end / blockSize) : Math.floor(end / blockSize) + 1;
+    const ahead = find(".ahead-window");
+    ahead.hidden = !step.ahead;
+    ahead.style.left = "calc(" + percent(windowStart * blockSize) + " + 3px)";
+    ahead.style.width = "calc(" + percent(step.ahead * blockSize) + " - 6px)";
+    const bypass = find(".bypass");
+    bypass.hidden = !direct;
+    if (direct) {
+      bypass.style.left = "clamp(92px, " + percent((start + end) / 2) + ", 100% - 92px)";
+      bypass.textContent = direct.join(" + ") + " MiB direct";
+    }
+    find(".budget").textContent = cache.length + " / 5 blocks";
+    find(".demuxer").hidden = !step.indexState;
+    find(".demuxer .detail").textContent = step.indexState || "";
+    find(".track").setAttribute("aria-label", "Cursor at " + end + " MiB. Cached blocks " +
+      (cache.join(", ") || "none") + ". New blocks " + (fetched.join(", ") || "none") + ".");
+  }
+
+  let index = 0;
+  let timer = null;
+  let deadline = 0;
+  let remaining = 0;
+
+  function control(action, status) {
+    button.innerHTML = svg(icons[action]) + action;
+    button.setAttribute("aria-label", action + " · " + trace.name);
+    find(".phase").textContent = status;
+  }
+
+  function show(step, animate) {
+    player.classList.toggle("still", !animate);
+    player.classList.toggle("restart", index === 0);
+    find("h3").textContent = step.title;
+    find(".caption p").textContent = step.text;
+    find("code").textContent = step.open ? "open()" : step.seek !== undefined ?
+      "seek(" + step.seek + " * MiB)" : "read(" + step.read + " * MiB)";
+    find(".offset").textContent = step.end + " MiB";
+    find(".ahead").textContent = step.ahead + (step.ahead === 1 ? " block" : " blocks");
+    find(".gets").textContent = step.gets;
+    find(".downloaded").textContent = step.downloaded + " MiB";
+    drawBlocks(step, animate);
+    segments.forEach((segment, i) => segment.classList.toggle("done", animate && i <= index));
+  }
+
+  function playStep() {
+    if (remaining) {
+      player.getAnimations({subtree: true}).forEach(animation => animation.play());
+    } else {
+      show(trace.steps[index], true);
+    }
+    const count = (index + 1) + " / " + trace.steps.length;
+    if (index === trace.steps.length - 1) {
+      timer = null;
+      control("Replay", "Finished · " + count);
+      return;
+    }
+    control("Pause", (index === 0 ? "Start · " : "Step ") + count);
+    const duration = remaining || 4200;
+    remaining = 0;
+    deadline = performance.now() + duration;
+    timer = setTimeout(() => {
+      index++;
+      playStep();
+    }, duration);
+  }
+
+  button.addEventListener("click", () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      remaining = Math.max(1, deadline - performance.now());
+      player.getAnimations({subtree: true}).forEach(animation => animation.pause());
+      control("Resume", "Paused · " + (index + 1) + " / " + trace.steps.length);
+      return;
+    }
+    if (index === trace.steps.length - 1) index = 0;
+    playStep();
+  });
+  show(trace.steps[trace.preview], false);
+  control("Play", "Preview · " + trace.steps.length + " steps");
+  return player;
+}
+
+const scene = new URLSearchParams(location.search).get("scene");
+for (const trace of traces) {
+  if (scene && scene !== trace.id) continue;
+  document.querySelector("#examples").append(createExample(trace));
+}
+if (self !== top) {
+  document.documentElement.classList.add("embedded");
+  // In the Sphinx guide, keep the entire player visible as text reflows.
+  if (window.frameElement) {
+    new ResizeObserver(([entry]) => {
+      window.frameElement.style.height = Math.ceil(entry.contentRect.height) + "px";
+    }).observe(document.querySelector("main"));
+  }
+}
+</script>
+</body>
+</html>

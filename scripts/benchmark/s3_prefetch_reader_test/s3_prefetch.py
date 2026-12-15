@@ -1,42 +1,39 @@
-"""Measure S3 prefetch through smart_open with deterministic local fixtures."""
+"""Benchmark the prefetch reader on S3 through smart_open with local fixtures."""
 
 import argparse
 import json
-import math
+import os
+import subprocess
 import sys
 import time
-from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from io import BytesIO
-from itertools import count
-from multiprocessing import get_context
 from pathlib import Path
-from statistics import median
 from threading import Lock
 from typing import Any, BinaryIO
 from unittest.mock import patch
 
 from botocore.exceptions import ClientError
 
+import megfile
 from megfile import smart_open
-from megfile.config import (
-    GLOBAL_MAX_WORKERS,
-    READER_BLOCK_SIZE,
-    READER_LAZY_PREFETCH,
-    READER_MAX_BUFFER_SIZE,
-)
+from megfile.config import READER_LAZY_PREFETCH
 from megfile.s3_path import get_s3_client_with_cache, is_s3, parse_s3_url
-from megfile.version import VERSION
 from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import (
     WORKLOADS,
     generate_fixtures,
-    generate_hdf5,
     generate_parquet,
     generate_zip_images,
     run_workload,
+    stage_fixtures,
 )
+from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
+    generate_media,
+)
+
+METRICS = ("elapsed_ms", "requests", "download_bytes")
 
 
 class LocalRanges:
@@ -68,127 +65,27 @@ class LocalRanges:
         return response
 
 
-def _union(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Merge adjacent or overlapping half-open intervals."""
-    merged: list[tuple[int, int]] = []
-    for start, stop in sorted(intervals):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(stop, merged[-1][1]))
-        else:
-            merged.append((start, stop))
-    return merged
-
-
-def _interval_size(intervals: list[tuple[int, int]]) -> int:
-    """Count the unique bytes in merged intervals."""
-    return sum(stop - start for start, stop in intervals)
-
-
-class Meter:
-    """Count requests and bytes per object across download threads."""
-
-    def __init__(self, trace: bool = False) -> None:
-        self.lock = Lock()
-        self.trace = trace
-        self.events: list[dict] = []
-        self.handles = count(1)
-        self.origin = time.perf_counter()
-        self.keys: dict[str, Counter] = defaultdict(Counter)
-
-    def add(self, key: str, field: str, count: int = 1) -> None:
-        """Increment a measurement counter."""
-        with self.lock:
-            self.keys[key][field] += count
-
-    def snapshot(self) -> dict[str, dict]:
-        """Copy the current counters for a phase boundary."""
-        with self.lock:
-            return {k: dict(v) for k, v in self.keys.items()}
-
-    @contextmanager
-    def event(self, op: str, key: str, **fields: Any) -> Iterator[dict]:
-        """Record call order, timing and operation identifiers."""
-        with self.lock:
-            entry = dict(
-                id=len(self.events),
-                op=op,
-                key=key,
-                start_ms=(time.perf_counter() - self.origin) * 1000,
-                **fields,
-            )
-            self.events.append(entry)
-        try:
-            yield entry
-        except Exception as exc:
-            entry["error"] = type(exc).__name__
-            raise
-        finally:
-            entry["end_ms"] = (time.perf_counter() - self.origin) * 1000
-
-    def coverage(self) -> dict[str, dict[str, int]]:
-        """Compare downloaded intervals with intervals consumed by the caller."""
-        downloads: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        reads: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        for event in self.events:
-            op = event["op"]
-            if op not in ("body", "read", "readline", "readinto"):
-                continue
-            length = event.get("length", 0)
-            if length:
-                intervals = downloads if op == "body" else reads
-                start = event["offset"]
-                intervals[event["key"]].append((start, start + length))
-        result = {}
-        for key in self.keys:
-            downloaded = _union(downloads[key])
-            consumed = _union(reads[key])
-            unique_down = _interval_size(downloaded)
-            unique_read = _interval_size(consumed)
-            combined = _interval_size(_union(downloaded + consumed))
-            result[key] = {
-                "unique_download_bytes": unique_down,
-                "unique_read_bytes": unique_read,
-                "repeat_download_bytes": self.keys[key]["download_bytes"] - unique_down,
-                # |D \ R| = |D ∪ R| - |R|
-                "unused_download_bytes": combined - unique_read,
-            }
-        return result
-
-
 class CountingBody:
-    """Count response bytes as they are consumed, including repeated downloads."""
+    """Count the bytes actually read from a GET response."""
 
-    def __init__(
-        self,
-        body: BinaryIO,
-        meter: Meter,
-        key: str,
-        *,
-        offset: int = 0,
-        request_id: int | None = None,
-    ) -> None:
+    def __init__(self, body: BinaryIO, client: "MeteredClient") -> None:
+        """Track one response in the trial's counters.
+
+        :param body: Original S3 response stream.
+        :param client: Counters shared by the reader's download threads.
+        """
         self.body = body
-        self.offset = offset
-        self.request_id = request_id
-        self.meter = meter
-        self.key = key
+        self.client = client
 
     def read(self, size: int | None = None) -> bytes:
-        """Read and count response body bytes."""
-        if self.meter.trace:
-            with self.meter.event(
-                "body",
-                self.key,
-                offset=self.offset,
-                request_id=self.request_id,
-                requested=size,
-            ) as event:
-                data = self.body.read() if size is None else self.body.read(size)
-                event["length"] = len(data)
-                self.offset += len(data)
-        else:
-            data = self.body.read() if size is None else self.body.read(size)
-        self.meter.add(self.key, "download_bytes", len(data))
+        """Count bytes returned to the reader, including repeated downloads.
+
+        :param size: Maximum number of bytes to read.
+        :returns: Bytes consumed from the response.
+        """
+        data = self.body.read() if size is None else self.body.read(size)
+        with self.client.lock:
+            self.client.download_bytes += len(data)
         return data
 
     def close(self) -> None:
@@ -197,386 +94,191 @@ class CountingBody:
 
 
 class MeteredClient:
-    """Count SDK requests and optionally delay simulated calls."""
+    """Count HEAD and GET calls across all download threads of one trial."""
 
-    def __init__(self, client: Any, meter: Meter, delay: float) -> None:
+    def __init__(self, client: Any) -> None:
+        """Wrap an S3 client for one trial.
+
+        :param client: Client that handles the underlying requests.
+        """
         self.client = client
-        self.meter = meter
-        self.delay = delay
-
-    def _start(self, key: str, field: str) -> None:
-        """Record a request and apply simulated round-trip latency."""
-        self.meter.add(key, field)
-        if self.delay:
-            time.sleep(self.delay)
+        self.lock = Lock()
+        self.requests = 0
+        self.download_bytes = 0
 
     def head_object(self, **kwargs: Any) -> dict:
-        """Count and forward a HEAD request."""
-        key = kwargs["Key"]
-        if self.meter.trace:
-            with self.meter.event("head", key):
-                self._start(key, "head")
-                return self.client.head_object(**kwargs)
-        self._start(key, "head")
+        """Count a metadata request.
+
+        :param kwargs: S3 request parameters.
+        :returns: Original HEAD response.
+        """
+        with self.lock:
+            self.requests += 1
         return self.client.head_object(**kwargs)
 
     def get_object(self, **kwargs: Any) -> dict:
-        """Count a GET and distinguish requested and returned ranges."""
-        key = kwargs["Key"]
-        offset = 0
-        request_id = None
-        if self.meter.trace:
-            range_header = kwargs.get("Range")
-            with self.meter.event("get", key, range=range_header) as event:
-                self._start(key, "get")
-                response = self.client.get_object(**kwargs)
-                content_range = response.get("ContentRange")
-                if content_range:
-                    offset = int(content_range.split(" ", 1)[1].split("-", 1)[0])
-                event["content_range"] = content_range
-                event["content_length"] = response.get("ContentLength")
-                request_id = event["id"]
-        else:
-            self._start(key, "get")
-            response = self.client.get_object(**kwargs)
-        response["Body"] = CountingBody(
-            response["Body"], self.meter, key, offset=offset, request_id=request_id
-        )
+        """Count a data request and wrap the response body.
+
+        :param kwargs: S3 request parameters.
+        :returns: GET response with a counting stream.
+        """
+        with self.lock:
+            self.requests += 1
+        response = self.client.get_object(**kwargs)
+        response["Body"] = CountingBody(response["Body"], self)
         return response
 
 
-class MeteredFile:
-    """Count bytes delivered from the reader to the parser."""
+def run_trial(prefix: str, name: str, expected: str) -> dict:
+    """Run one workload in a fresh process and drain its background requests.
 
-    def __init__(self, raw: BinaryIO, meter: Meter, key: str) -> None:
-        self.raw = raw
-        self.meter = meter
-        self.key = key
-
-    def __getattr__(self, name: str) -> Any:
-        """Delegate file operations to the reader."""
-        return getattr(self.raw, name)
-
-    def read(self, size: int = -1) -> bytes:
-        """Count bytes returned by read."""
-        data = self.raw.read(size)
-        self.meter.add(self.key, "read_bytes", len(data))
-        return data
-
-    def readline(self, size: int = -1) -> bytes:
-        """Count bytes returned by readline."""
-        data = self.raw.readline(size)
-        self.meter.add(self.key, "read_bytes", len(data))
-        return data
-
-    def readinto(self, buffer: bytearray) -> int:
-        """Count bytes copied into the caller's buffer."""
-        size = self.raw.readinto(buffer)
-        self.meter.add(self.key, "read_bytes", size)
-        return size
-
-
-class TracedFile(MeteredFile):
-    """Trace parser reads and seeks with their file offsets."""
-
-    def __init__(self, raw: BinaryIO, meter: Meter, key: str) -> None:
-        super().__init__(raw, meter, key)
-        self.handle = next(meter.handles)
-
-    def _read(self, op: str, requested: int, call: Callable, arg: Any) -> Any:
-        """Capture the starting offset and actual byte count."""
-        with self.meter.event(
-            op,
-            self.key,
-            handle=self.handle,
-            offset=self.raw.tell(),
-            requested=requested,
-        ) as event:
-            value = call(arg)
-            event["length"] = value if op == "readinto" else len(value)
-            return value
-
-    def read(self, size: int = -1) -> bytes:
-        """Record the requested and delivered read lengths."""
-        return self._read("read", size, super().read, size)
-
-    def readline(self, size: int = -1) -> bytes:
-        """Record the requested and delivered line lengths."""
-        return self._read("readline", size, super().readline, size)
-
-    def readinto(self, buffer: bytearray) -> int:
-        """Record buffer capacity and bytes copied."""
-        return self._read("readinto", len(buffer), super().readinto, buffer)
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        """Record the old and new offsets of a seek."""
-        with self.meter.event(
-            "seek",
-            self.key,
-            handle=self.handle,
-            offset=self.raw.tell(),
-            argument=offset,
-            whence=whence,
-        ) as event:
-            position = self.raw.seek(offset, whence)
-            event["position"] = position
-            return position
-
-
-def run_trial(args: argparse.Namespace, name: str, expected: str) -> dict:
-    """Run a workload, verify the digest and drain background downloads.
-
-    :param args: Benchmark options, including the reader's worker count.
-    :param name: Workload to run.
-    :param expected: SHA-256 from the same workload on a local file.
-    :returns: Phase timings, per-object counters and process metrics.
+    :param prefix: S3 location of the uploaded fixtures.
+    :param name: Registered workload name.
+    :param expected: Digest obtained by reading the same fixture locally.
+    :returns: Three measurements and the verified result digest.
+    :raises ValueError: If the remote result differs from the local reference.
     """
-    prefix = (args.s3_prefix or "s3://benchmark").rstrip("/")
-    _, key_prefix = parse_s3_url(prefix)
-    meter = Meter(trace=args.trace)
     client = None
-    phases = {}
-    options = dict(seed=args.seed, chunk_size=args.chunk_size)
 
     def get_client(**kwargs: Any) -> MeteredClient:
-        """Share one measured client among the handles in this trial."""
+        """Wrap the configured S3 client once for this trial.
+
+        :param kwargs: Client configuration passed by smart_open.
+        :returns: The shared request counter.
+        """
         nonlocal client
         if client is None:
-            backend = (
-                get_s3_client_with_cache(**kwargs)
-                if args.s3_prefix
-                else LocalRanges(args.directory)
-            )
-            client = MeteredClient(backend, meter, args.rtt_ms / 1000)
+            client = MeteredClient(get_s3_client_with_cache(**kwargs))
         return client
 
     @contextmanager
-    def open_file(filename: str) -> Iterator[MeteredFile]:
-        """Open a reader with the selected cache policy."""
-        key = f"{key_prefix}/{filename}" if key_prefix else filename
-        with smart_open(
-            f"{prefix}/{filename}",
-            "rb",
-            max_workers=args.workers or None,
-            block_size=args.block_size,
-            block_forward=0 if args.strategy == "zero-forward" else None,
-            max_buffer_size=0 if args.strategy == "no-cache" else args.max_buffer_size,
-            share_cache_key="benchmark" if args.share_cache else None,
-        ) as reader:
-            if trial_pool is not None:
-                # Both readers start background work only on the first read.
-                reader._executor = trial_pool
-            wrapper = TracedFile if meter.trace else MeteredFile
-            yield wrapper(reader, meter, key)
+    def open_file(filename: str) -> Iterator[BinaryIO]:
+        """Open the fixture with automatic prefetch and a private cache.
 
-    def mark(phase: str) -> None:
-        """Record time since open and requests issued so far."""
-        phases[phase] = {
-            "ms": (time.perf_counter() - start) * 1000,
-            "keys": meter.snapshot(),
-        }
+        :param filename: Object name relative to the benchmark prefix.
+        :yields: Remote binary reader.
+        """
+        with smart_open(
+            f"{prefix.rstrip('/')}/{filename}",
+            "rb",
+            max_workers=None,
+            block_size=8 * 1024**2,
+            max_buffer_size=128 * 1024**2,
+            block_forward=None,
+        ) as reader:
+            # Both implementations submit their first background job on read.
+            # Drain only this trial's jobs before stopping the clock.
+            reader._executor = pool
+            yield reader
 
     with patch("megfile.s3_path.get_s3_client_with_cache", get_client):
-        start = meter.origin = time.perf_counter()
-        # Share one pool across trial handles and drain only this trial's work.
-        with (
-            ThreadPoolExecutor(max_workers=GLOBAL_MAX_WORKERS)
-            if args.workers == 0
-            else nullcontext()
-        ) as trial_pool:
-            digest = run_workload(name, open_file, mark=mark, **options)
-    elapsed = time.perf_counter() - start
+        start = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            digest = run_workload(name, open_file)
+        elapsed_ms = (time.perf_counter() - start) * 1000
     if digest != expected:
         raise ValueError(f"{name}: local digest {expected} differs from S3 {digest}")
-    keys = meter.snapshot()
-    totals = sum((Counter(counts) for counts in keys.values()), Counter())
-    delivered = totals["read_bytes"]
-    peak_rss = None
-    if sys.platform.startswith("linux") or sys.platform == "darwin":
-        import resource
-
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        peak_rss = rss if sys.platform == "darwin" else rss * 1024
+    if client is None or not client.requests:
+        raise RuntimeError("no S3 requests were measured")
     return {
         "workload": name,
         "sha256": digest,
-        "keys": keys,
-        "head": totals["head"],
-        "get": totals["get"],
-        "download_bytes": totals["download_bytes"],
-        "read_bytes": delivered,
-        "amplification": totals["download_bytes"] / delivered if delivered else None,
-        "elapsed_ms": elapsed * 1000,
-        "mib_per_s": delivered / 1024**2 / elapsed,
-        "peak_rss_bytes": peak_rss,
-        "phases": phases,
-        **(
-            {"trace": meter.events, "coverage": meter.coverage()} if meter.trace else {}
-        ),
+        "elapsed_ms": elapsed_ms,
+        "requests": client.requests,
+        "download_bytes": client.download_bytes,
     }
+
+
+def _isolated_trial(root: Path, prefix: str, name: str, expected: str) -> dict:
+    """Use the same benchmark code with a reader from a separate source tree.
+
+    :param root: Directory containing the selected megfile package.
+    :param prefix: S3 prefix holding the fixtures.
+    :param name: Workload name.
+    :param expected: SHA-256 of the local result.
+    :returns: Measurements from a fresh interpreter.
+    """
+    source = Path(__file__).resolve()
+    paths = [str(root), str(source.parents[3])]
+    if os.environ.get("PYTHONPATH"):
+        paths.append(os.environ["PYTHONPATH"])
+    output = subprocess.check_output(
+        [sys.executable, str(source), "trial", str(root), prefix, name, expected],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(paths)},
+        text=True,
+    )
+    return json.loads(output)
 
 
 def main() -> None:
-    """Generate fixtures or emit trial records and workload medians."""
+    """Prepare samples, run paired measurements or execute a single worker."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    prepare = commands.add_parser("prepare", help="generate the basic fixtures")
-    parquet_cmd = commands.add_parser(
-        "prepare-parquet", help="generate a wide Parquet table"
-    )
-    parquet_cmd.add_argument("directory", type=Path)
-    parquet_cmd.add_argument("--seed", type=int, default=42)
-    hdf5_cmd = commands.add_parser(
-        "prepare-hdf5", help="generate a compressed, chunked HDF5 array"
-    )
-    hdf5_cmd.add_argument("directory", type=Path)
-    zip_cmd = commands.add_parser(
-        "prepare-zip", help="generate a ZIP containing 100,000 small images"
-    )
-    zip_cmd.add_argument("directory", type=Path)
-    run = commands.add_parser(
-        "run", help="benchmark a local Range simulator or an S3 endpoint"
-    )
-    for cmd in (prepare, run):
-        cmd.add_argument(
-            "directory", type=Path, help="local fixture and reference directory"
-        )
-        cmd.add_argument("--seed", type=int, default=42)
-    prepare.add_argument(
-        "--block-size",
-        type=int,
-        default=4096,
-        help="boundary size for fixture generation",
-    )
+    prepare = commands.add_parser("prepare", help="generate all six objects")
+    prepare.add_argument("directory", type=Path)
+    prepare.add_argument("--seed", type=int, default=42, help="fixture content seed")
+    run = commands.add_parser("run", help="benchmark uploaded S3 fixtures")
+    run.add_argument("directory", type=Path, help="local reference fixtures")
+    run.add_argument("--workload", nargs="+", choices=WORKLOADS)
+    run.add_argument("--s3-prefix", required=True)
     run.add_argument(
-        "--block-size",
-        type=int,
-        default=READER_BLOCK_SIZE,
-        help="reader block size in bytes",
+        "--baseline", type=Path, help="megfile 5.1 source tree for paired trials"
     )
-    prepare.add_argument(
-        "--size", type=int, default=8 * 1024**2, help="target bytes per basic fixture"
-    )
-    run.add_argument(
-        "--workload",
-        nargs="+",
-        choices=WORKLOADS,
-        help="workloads to run (defaults to basic fixtures and ZIP if present)",
-    )
-    run.add_argument(
-        "--s3-prefix", help="S3 prefix containing copies of the local fixtures"
-    )
-    run.add_argument(
-        "--workers",
-        type=int,
-        default=0,
-        help="private worker count (0 uses the shared pool)",
-    )
-    run.add_argument("--label", help="implementation label stored in the config record")
-    run.add_argument("--max-buffer-size", type=int, default=READER_MAX_BUFFER_SIZE)
-    run.add_argument(
-        "--strategy", choices=("auto", "zero-forward", "no-cache"), default="auto"
-    )
-    run.add_argument("--share-cache", action="store_true")
-    run.add_argument(
-        "--trace",
-        action="store_true",
-        help="record application I/O, S3 ranges and per-object coverage",
-    )
-    run.add_argument("--chunk-size", type=int, default=65536)
-    run.add_argument("--repeat", type=int, default=1)
-    run.add_argument(
-        "--rtt-ms",
-        type=float,
-        default=0,
-        help="simulated latency per HEAD or GET in milliseconds",
-    )
+    run.add_argument("--repeat", type=int, default=3)
+    worker = commands.add_parser("trial", help="run one isolated measurement")
+    worker.add_argument("root", type=Path)
+    worker.add_argument("s3_prefix")
+    worker.add_argument("workload", choices=WORKLOADS)
+    worker.add_argument("expected")
     args = parser.parse_args()
-    if args.command == "prepare-parquet":
-        generate_parquet(args.directory, args.seed)
-        return
-    if args.command == "prepare-hdf5":
-        generate_hdf5(args.directory)
-        return
-    if args.command == "prepare-zip":
-        generate_zip_images(args.directory)
-        return
-    if args.block_size <= 0:
-        parser.error("--block-size must be positive")
     if args.command == "prepare":
-        if args.size < 256:
-            parser.error("--size must be at least 256 bytes")
-        generate_fixtures(
-            args.directory, args.size, args.seed, block_size=args.block_size
-        )
+        # A missing codec or optional dependency must leave a retryable directory.
+        names = tuple(dict.fromkeys(WORKLOADS.values()))
+        with stage_fixtures(args.directory, names) as paths:
+            directory = paths["data.txt"].parent
+            generate_fixtures(directory, seed=args.seed)
+            generate_zip_images(directory)
+            generate_parquet(directory, args.seed)
+            generate_media(directory)
         return
-    if (
-        args.repeat < 1
-        or args.chunk_size < 1
-        or args.workers < 0
-        or args.max_buffer_size < 0
-    ):
-        parser.error(
-            "repeat and chunk-size must be positive, "
-            "workers and max-buffer-size must be nonnegative"
-        )
-    if (
-        not math.isfinite(args.rtt_ms)
-        or args.rtt_ms < 0
-        or (args.s3_prefix and args.rtt_ms)
-    ):
-        parser.error("--rtt-ms must be finite, nonnegative and used offline")
-    if args.s3_prefix and not (
-        is_s3(args.s3_prefix) and parse_s3_url(args.s3_prefix)[0]
-    ):
-        parser.error("--s3-prefix must be an S3 URI with a bucket")
-    workloads = args.workload or [
-        w
-        for w in WORKLOADS
-        if not w.startswith(("mp4-", "pdf", "zip-", "hdf5-", "parquet-"))
-    ]
-    if not args.workload and (args.directory / WORKLOADS["zip-one-image"][0]).is_file():
-        workloads.append("zip-one-image")
-    config = {
-        "type": "config",
-        "megfile_version": VERSION,
-        "lazy": READER_LAZY_PREFETCH,
-        "python": sys.version.split()[0],
-        **vars(args),
+    if not (is_s3(args.s3_prefix) and parse_s3_url(args.s3_prefix)[0]):
+        parser.error("expected an S3 prefix with a bucket")
+    if READER_LAZY_PREFETCH:
+        parser.error("disable MEGFILE_READER_LAZY_PREFETCH for the benchmark")
+    if args.command == "trial":
+        if Path(megfile.__file__).resolve().parents[1] != args.root.resolve():
+            parser.error(f"unexpected reader at {megfile.__file__}")
+        print(json.dumps(run_trial(args.s3_prefix, args.workload, args.expected)))
+        return
+
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
+    versions = [("6.0", Path(__file__).resolve().parents[3])]
+    if args.baseline:
+        baseline = args.baseline.resolve()
+        if (
+            not (baseline / "megfile/__init__.py").is_file()
+            or baseline == versions[0][1]
+        ):
+            parser.error("--baseline must point to a separate megfile source tree")
+        versions.insert(0, ("5.1", baseline))
+
+    # Hash each local result once. Alternate the first version by round and case.
+    references = {
+        name: run_workload(name, lambda key: (args.directory / key).open("rb"))
+        for name in args.workload or WORKLOADS
     }
-    print(json.dumps(config, default=str), flush=True)
-    for name in workloads:
-        expected = run_workload(
-            name,
-            lambda key: (args.directory / key).open("rb"),
-            seed=args.seed,
-            chunk_size=args.chunk_size,
-        )
-        first_times = []
-        durations = []
-        for i in range(args.repeat):
-            with ProcessPoolExecutor(
-                max_workers=1, mp_context=get_context("spawn")
-            ) as pool:
-                result = pool.submit(run_trial, args, name, expected).result()
-            print(
-                json.dumps({"type": "trial", "iteration": i + 1, **result}), flush=True
-            )
-            if "first_result" in result["phases"]:
-                first_times.append(result["phases"]["first_result"]["ms"])
-            durations.append(result["elapsed_ms"])
-        summary = {
-            "type": "summary",
-            "workload": name,
-            "samples": args.repeat,
-            "median_elapsed_ms": median(durations),
-            "median_first_result_ms": median(first_times) if first_times else None,
-        }
-        if len(first_times) >= 100:
-            summary["p95_first_result_ms"] = sorted(first_times)[
-                math.ceil(len(first_times) * 0.95) - 1
-            ]
-        print(json.dumps(summary), flush=True)
+    for i in range(args.repeat):
+        for index, (name, expected) in enumerate(references.items()):
+            order = versions if (i + index) % 2 == 0 else reversed(versions)
+            for label, root in order:
+                result = _isolated_trial(root, args.s3_prefix, name, expected)
+                print(
+                    json.dumps(
+                        {"type": "trial", "label": label, "iteration": i + 1, **result}
+                    ),
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

@@ -1,11 +1,9 @@
 """Deterministic fixtures and file-access workloads for the prefetch benchmark."""
 
 import hashlib
-import json
 import os
 import random
 import struct
-import wave
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
@@ -17,35 +15,132 @@ if TYPE_CHECKING:
     from av import VideoFrame
 
 OpenFile = Callable[[str], AbstractContextManager[BinaryIO]]
-Mark = Callable[[str], None]
 
+# Fixed permutations and samples keep the I/O sequence independent of CLI seeds.
+# Row groups 0 through 31 were shuffled once with random.Random(42).
+PARQUET_RANDOM_GROUPS = (
+    26,
+    5,
+    10,
+    15,
+    25,
+    11,
+    22,
+    6,
+    19,
+    12,
+    16,
+    9,
+    28,
+    14,
+    24,
+    20,
+    30,
+    1,
+    13,
+    18,
+    2,
+    17,
+    21,
+    3,
+    29,
+    4,
+    27,
+    31,
+    8,
+    23,
+    0,
+    7,
+)
+# Each 4 KiB page is in a different 8 MiB block of the 512 MiB fixture.
+TXT_RANDOM_PAGES = (
+    30403,
+    3441,
+    97394,
+    35452,
+    31601,
+    130402,
+    16802,
+    125307,
+    13844,
+    88460,
+    116158,
+    71040,
+    11323,
+    75953,
+    57177,
+    4607,
+    128526,
+    104770,
+    27824,
+    120265,
+    66323,
+    78108,
+    108731,
+    72613,
+    25761,
+    106822,
+    54201,
+    90525,
+    58900,
+    124018,
+    1857,
+    21974,
+)
 ZIP_IMAGE_COUNT = 100_000
+# Sampled once with random.Random(42).sample(range(100_000), 32). Keep the
+# access order identical across reader versions, Python versions and CLI seeds.
+ZIP_RANDOM_IMAGE_IDS = (
+    83810,
+    14592,
+    3278,
+    97196,
+    36048,
+    32098,
+    29256,
+    18289,
+    96530,
+    13434,
+    88696,
+    97080,
+    71482,
+    11395,
+    77397,
+    55302,
+    4165,
+    3905,
+    12280,
+    28657,
+    30495,
+    66237,
+    78907,
+    3478,
+    73563,
+    26062,
+    93850,
+    85181,
+    91924,
+    71426,
+    54987,
+    28893,
+)
 
 WORKLOADS = {
-    "parquet-all": ("wide.parquet",),
-    "parquet-columns": ("wide.parquet",),
-    "parquet-groups": ("wide.parquet",),
-    "hdf5-aligned": ("array.h5",),
-    "hdf5-cross": ("array.h5",),
-    "hdf5-repeat": ("array.h5",),
-    "zip-one-image": ("small-images.zip",),
-    "open": ("data.bin",),
-    "zero": ("data.bin",),
-    "head": ("data.txt",),
-    "head-byte": ("data.txt",),
-    "tail": ("data.bin",),
-    "txt": ("data.txt",),
-    "jsonl": ("records.jsonl",),
-    "pcm": ("audio.pcm",),
-    "wav": ("audio.wav",),
-    "pcm-hot": ("audio.pcm",),
-    "wav-hot": ("audio.wav",),
-    "random-sequential": ("data.bin",),
-    "multi-reader": ("data.bin",),
-    "sequential-small": ("data.bin",),
-    "pdf": ("document.pdf",),
-    "mp4-tail": ("video-tail.mp4",),
-    "mp4-faststart": ("video-faststart.mp4",),
+    "head": "data.txt",
+    "txt": "data.txt",
+    "txt-random": "data.txt",
+    "zip-sequential": "small-images.zip",
+    "zip-random": "small-images.zip",
+    "mp4-faststart-sequential": "video-faststart.mp4",
+    "mp4-faststart": "video-faststart.mp4",
+    "mp4-tail-sequential": "video-tail.mp4",
+    "mp4-tail": "video-tail.mp4",
+    "parquet-all": "wide.parquet",
+    "parquet-random": "wide.parquet",
+    "parquet-columns": "wide.parquet",
+    "parquet-groups": "wide.parquet",
+    "pdf-sequential": "document.pdf",
+    "pdf": "document.pdf",
 }
 
 
@@ -80,93 +175,105 @@ def stage_fixtures(
             raise
 
 
-def generate_parquet(directory: Path, seed: int = 42) -> None:
-    """Write eight row groups with two target columns separated by payload columns.
+def generate_fixtures(
+    directory: Path, size: int = 512 * 1024**2, seed: int = 42
+) -> None:
+    """Generate an ASCII text file of the requested length.
 
-    :param directory: Output directory for wide.parquet.
-    :param seed: Seed for reproducible column values.
+    :param directory: Sample directory.
+    :param size: File size in bytes.
+    :param seed: Seed for the text content.
+    """
+    if size <= 0:
+        raise ValueError("size must be positive")
+    rng = random.Random(seed)
+    with stage_fixtures(directory, ("data.txt",)) as paths:
+        with paths["data.txt"].open("wb") as output:
+            for offset in range(0, size, 4096):
+                line = f"{offset:016x} {rng.getrandbits(56):014x}\n".encode()
+                output.write((line * 128)[: size - offset])
+
+
+def generate_parquet(
+    directory: Path, seed: int = 42, *, rows_per_group: int = 131072
+) -> None:
+    """Write 32 equal row groups with sorted row IDs and 15 payload columns.
+
+    :param directory: Sample directory.
+    :param seed: Seed for the integer payloads.
+    :param rows_per_group: Number of rows per group, reduced for unit tests.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     names = ["row_id", *(f"payload_{i}" for i in range(14)), "value"]
     schema = pa.schema([(name, pa.int64()) for name in names])
-    rows = 8192
     rng = random.Random(seed)
     with stage_fixtures(directory, ("wide.parquet",)) as paths:
         with pq.ParquetWriter(
-            paths["wide.parquet"], schema, compression="snappy", use_dictionary=False
+            paths["wide.parquet"],
+            schema,
+            compression=None,
+            use_dictionary=False,
+            write_statistics=["row_id"],
         ) as writer:
-            for start in range(0, 8 * rows, rows):
-                columns = [pa.array(range(start, start + rows), type=pa.int64())]
+            for group in range(32):
+                start = group * rows_per_group
+                columns = [
+                    pa.array(range(start, start + rows_per_group), type=pa.int64())
+                ]
                 for _ in names[1:]:
-                    values = pa.py_buffer(rng.randbytes(8 * rows))
+                    values = pa.py_buffer(rng.randbytes(8 * rows_per_group))
                     columns.append(
-                        pa.Array.from_buffers(pa.int64(), rows, [None, values])
+                        pa.Array.from_buffers(
+                            pa.int64(), rows_per_group, [None, values]
+                        )
                     )
-                writer.write_table(pa.Table.from_arrays(columns, schema=schema))
+                writer.write_table(
+                    pa.Table.from_arrays(columns, schema=schema),
+                    row_group_size=rows_per_group,
+                )
 
 
-def _parquet(name: str, stream: BinaryIO, mark: Mark) -> Iterator[bytes]:
-    """Read selected row groups and hash their columns in schema order.
+def _parquet(name: str, stream: BinaryIO) -> Iterator[bytes]:
+    """Read whole row groups without PyArrow's own read-ahead.
 
-    :param name: Projection and row-group selection workload.
+    :param name: Scan, permutation, projection or filtered projection.
     :param stream: Seekable Parquet input.
-    :param mark: Phase callback for the parsed footer.
+    :yields: Selected column values in query order.
     """
     import pyarrow.parquet as pq
 
     with pq.ParquetFile(stream, pre_buffer=False) as parquet:
-        mark("footer_ready")
-        groups = range(parquet.num_row_groups)
-        selected = (0, groups[-1]) if name == "parquet-groups" else groups
-        columns = None if name == "parquet-all" else ["row_id", "value"]
-        for group in selected:
+        if parquet.num_row_groups != 32:
+            raise ValueError("expected 32 Parquet row groups")
+        groups = list(range(parquet.num_row_groups))
+        if name == "parquet-random":
+            groups = list(PARQUET_RANDOM_GROUPS)
+        elif name == "parquet-groups":
+            # Prune by the footer predicate, without loading any excluded group.
+            metadata = parquet.metadata
+            width = metadata.num_rows // parquet.num_row_groups
+            selected = []
+            for i in groups:
+                stats = metadata.row_group(i).column(0).statistics
+                if stats is None or not stats.has_min_max:
+                    raise ValueError("missing row_id min/max statistics")
+                if stats.min < width or stats.max >= metadata.num_rows - width:
+                    selected.append(i)
+            if selected != [0, 31]:
+                raise ValueError(f"unexpected row_id selection: {selected}")
+            groups = selected
+        columns = (
+            ["row_id", "value"]
+            if name in ("parquet-columns", "parquet-groups")
+            else None
+        )
+        for group in groups:
             table = parquet.read_row_group(group, columns=columns, use_threads=False)
-            for batch in table.to_batches():
-                for column in batch.columns:
-                    yield column.to_numpy(zero_copy_only=True).tobytes()
-
-
-def generate_hdf5(directory: Path) -> None:
-    """Write a compressed 2-D array containing row-major linear indices.
-
-    :param directory: Destination directory for array.h5.
-    """
-    import h5py
-    import numpy as np
-
-    side = 4096
-    with stage_fixtures(directory, ("array.h5",)) as staged:
-        with h5py.File(staged["array.h5"], "w") as archive:
-            array = archive.create_dataset(
-                "pixels",
-                (side, side),
-                dtype="<u4",
-                chunks=(256, 256),
-                compression="gzip",
-                compression_opts=1,
-            )
-            for row in range(0, side, 256):
-                values = np.arange(row * side, (row + 256) * side, dtype="<u4")
-                array[row : row + 256, :] = values.reshape(256, side)
-
-
-def _hdf5(name: str, stream: BinaryIO, mark: Mark) -> Iterator[bytes]:
-    """Read aligned, offset or repeated slices from one open dataset."""
-    import h5py
-
-    with h5py.File(
-        stream, "r", rdcc_nbytes=2 * 1024**2, rdcc_nslots=521, rdcc_w0=0.75
-    ) as archive:
-        array = archive["pixels"]
-        window = slice(0, 256) if name == "hdf5-aligned" else slice(128, 384)
-        mark("dataset_ready")
-        yield array[window, window].tobytes()
-        if name == "hdf5-repeat":
-            mark("repeat_start")
-            yield array[window, window].tobytes()
-            mark("repeat_done")
+            for column in table.columns:
+                for chunk in column.chunks:
+                    yield chunk.to_numpy(zero_copy_only=True).tobytes()
 
 
 def generate_zip_images(directory: Path) -> None:
@@ -174,144 +281,31 @@ def generate_zip_images(directory: Path) -> None:
 
     :param directory: Destination directory for the new fixture.
     """
-    names = WORKLOADS["zip-one-image"]
+    names = (WORKLOADS["zip-random"],)
     with stage_fixtures(directory, names) as staged:
         with ZipFile(staged[names[0]], "w", compression=ZIP_STORED) as archive:
             for i in range(ZIP_IMAGE_COUNT):
                 # Encode the member index as a unique three-byte PPM pixel color.
-                image = b"P6\n16 16\n255\n" + i.to_bytes(3, "big") * 256
+                image = b"P6\n38 46\n255\n" + i.to_bytes(3, "big") * (38 * 46)
                 archive.writestr(ZipInfo(f"images/{i:06d}.ppm"), image)
 
 
-def _write_jsonl(path: Path, size: int, boundary: int, rng: random.Random) -> None:
-    """Generate variable-length UTF-8 records for line-by-line reads."""
-    with path.open("wb") as data:
-        row_id = 0
-        while True:
-            prefix = f'{{"id":{row_id},"v":"'.encode()
-            if row_id == 0:
-                # Place the newline at the end of the first block.
-                value = b"a" * (boundary - len(prefix) - 3)
-            elif row_id == 1:
-                # Split a three-byte character at the next boundary in a long record.
-                value = (
-                    b"b" * (boundary - len(prefix) - 1)
-                    + "测".encode()
-                    + b"c" * (boundary + 3)
-                )
-            else:
-                value = ("行" + str(rng.getrandbits(64))).encode() * rng.randint(1, 32)
-            row = prefix + value + b'"}'
-            data.write(row)
-            if data.tell() >= size:
-                break
-            data.write(b"\n")
-            row_id += 1
+def _pdf(stream: BinaryIO, sequential: bool) -> Iterator[bytes]:
+    """Extract text from a scan or a sequence of page jumps.
 
-
-def generate_fixtures(
-    directory: Path,
-    size: int = 8 * 1024**2,
-    seed: int = 42,
-    *,
-    block_size: int = 4096,
-) -> dict[str, Path]:
-    """Generate reproducible fixtures.
-
-    :param directory: Destination directory. Existing fixtures are preserved.
-    :param size: Target bytes (at least 256). Keep the last JSONL record complete.
-    :param seed: Seed for content and record generation.
-    :param block_size: Alignment for boundary records, scaled down for tiny fixtures.
-    :returns: Local paths keyed by fixture name.
+    :param stream: Seekable PDF input.
+    :param sequential: Read all pages in order.
+    :yields: Page number and UTF-8 text for verification.
     """
-    if size < 256 or block_size < 1:
-        raise ValueError("size must be >= 256 and block_size must be >= 1")
-    directory = Path(directory)
-    names = (
-        "data.bin",
-        "data.txt",
-        "records.jsonl",
-        "audio.pcm",
-        "audio.wav",
-    )
-    with stage_fixtures(directory, names) as paths:
-        rng = random.Random(seed)
-        with (
-            paths["data.bin"].open("wb") as binary,
-            paths["audio.pcm"].open("wb") as pcm,
-            wave.open(str(paths["audio.wav"]), "wb") as wav,
-        ):
-            wav.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
-            for offset in range(0, size, 65536):
-                chunk = rng.randbytes(min(size - offset, 65536))
-                binary.write(chunk)
-                frames = chunk[: len(chunk) // 4 * 4]
-                pcm.write(frames)
-                wav.writeframesraw(frames)
-        # Use an odd size to exercise a short final read with even block sizes.
-        text_size = size if size % 2 else size - 1
-        with paths["data.txt"].open("wb") as output:
-            while output.tell() < text_size:
-                # Keep regions identifiable without generating text one byte at a time.
-                line = f"{output.tell():016x} {rng.getrandbits(64):016x}\n".encode()
-                output.write((line * 32)[: text_size - output.tell()])
-        boundary = max(32, min(block_size, size // 8))
-        _write_jsonl(paths["records.jsonl"], size, boundary, rng)
-    return {name: directory / name for name in names}
-
-
-def _length(stream: BinaryIO) -> int:
-    """Measure stream length and restore the cursor."""
-    pos = stream.tell()
-    stream.seek(0, os.SEEK_END)
-    length = stream.tell()
-    stream.seek(pos)
-    return length
-
-
-def _observe(phase: str) -> None:
-    """Ignore phase notifications."""
-
-
-def _json_record(data: bytes, expected_id: int) -> bytes:
-    """Verify the record ID and return the input bytes for hashing."""
-    if json.loads(data)["id"] != expected_id:
-        raise ValueError(f"unexpected JSONL record at index {expected_id}")
-    return data
-
-
-def _frame_positions(
-    frames: int, block_size: int, hot: bool, rng: random.Random
-) -> list[int]:
-    """Choose matching frame positions in raw PCM and WAV."""
-    last = frames - 16
-    if last < 0:
-        raise ValueError("audio fixture requires at least 16 frames")
-    block_frames = max(1, block_size // 4)
-    blocks = last // block_frames + 1
-    indices = rng.sample(range(blocks), min(4 if hot else 24, blocks))
-    positions = [
-        rng.randint(i * block_frames, min(last, (i + 1) * block_frames - 1))
-        for i in indices
-    ]
-    return positions * 4 if hot else positions
-
-
-def _pdf(stream: BinaryIO, mark: Mark) -> Iterator[bytes]:
-    """Read text from selected pages with a PDF parser."""
     from pypdf import PdfReader
 
     reader = PdfReader(stream)
-    count = len(reader.pages)
-    if count == 0:
-        raise ValueError("PDF fixture requires pages")
-    mark("index_ready")
-    pages = (0, min(47, count - 1), min(6, count - 1), min(47, count - 1))
-    for query, i in enumerate(pages):
+    if len(reader.pages) != 64:
+        raise ValueError("expected 64 PDF pages")
+    for i in range(64) if sequential else (0, 47, 6, 47):
         content = reader.pages[i].extract_text()
         if not content:
-            raise ValueError(f"PDF fixture requires extractable text on page {i + 1}")
-        mark(f"page_{query + 1}_ready")
+            raise ValueError(f"missing text on page {i + 1}")
         yield struct.pack("<I", i) + content.encode("utf-8")
 
 
@@ -327,152 +321,97 @@ def _pixels(frame: "VideoFrame") -> bytes:
     return struct.pack("<qII", frame.pts, rgb.width, rgb.height) + digest.digest()
 
 
-def _mp4(stream: BinaryIO, mark: Mark) -> Iterator[bytes]:
-    """Seek to a keyframe with PyAV and decode up to the target."""
+def _mp4(stream: BinaryIO, sequential: bool) -> Iterator[bytes]:
+    """Decode frames from a single PyAV container.
+
+    :param stream: Seekable MP4 input.
+    :param sequential: Decode all frames instead of seeking to three targets.
+    :yields: Presentation times, dimensions and pixel digests.
+    """
     import av
 
     with av.open(stream) as container:
         video = container.streams.video[0]
         if not video.duration:
-            raise ValueError("MP4 fixture requires a video stream with a duration")
-        mark("index_ready")
+            raise ValueError("MP4 fixture requires a duration")
+        if sequential:
+            for frame in container.decode(video):
+                yield _pixels(frame)
+            return
         yield _pixels(next(container.decode(video)))
         for numerator in (8, 1, 6):
             target = (video.start_time or 0) + video.duration * numerator // 10
-            mark(f"seek_{numerator}_start")
             container.seek(target, stream=video, backward=True)
             count = 0
             for frame in container.decode(video):
                 if frame.pts is None or frame.pts < target:
                     continue
-                if count == 0:
-                    mark(f"seek_{numerator}_frame")
                 yield _pixels(frame)
                 count += 1
                 if count == 8:
                     break
-            if count == 0:
-                raise ValueError(f"no video frames after target PTS {target}")
+            if count != 8:
+                raise ValueError(f"expected eight frames after target PTS {target}")
 
 
 def _results(
-    name: str,
-    stream: BinaryIO,
-    open_file: OpenFile,
-    rng: random.Random,
-    chunk_size: int,
-    block_size: int,
-    mark: Mark,
+    name: str, stream: BinaryIO, chunk_size: int
 ) -> Iterator[bytes | memoryview]:
-    """Yield the workload's result bytes for verification."""
-    if name == "open":
-        return
-    if name == "zero":
-        yield stream.read(0)
-    elif name in ("head", "head-byte"):
-        yield stream.read(1 if name == "head-byte" else 4096)
-    elif name == "tail":
-        stream.seek(max(0, _length(stream) - 4096))
+    """Run one query on one open handle.
+
+    :param name: Registered workload.
+    :param stream: Local or remote input.
+    :param chunk_size: Bytes per sequential TXT read.
+    :yields: Data to hash in application order.
+    """
+    sequential = name.endswith("-sequential")
+    if name == "head":
         yield stream.read(4096)
     elif name == "txt":
         buf = bytearray(chunk_size)
         while n := stream.readinto(buf):
             yield memoryview(buf)[:n]
-    elif name == "jsonl":
-        for i, row in enumerate(iter(stream.readline, b"")):
-            yield _json_record(row, i)
-    elif name in ("pcm", "pcm-hot"):
-        positions = _frame_positions(
-            _length(stream) // 4, block_size, name.endswith("-hot"), rng
-        )
-        for pos in positions:
-            stream.seek(pos * 4)
-            yield stream.read(64)
-    elif name in ("wav", "wav-hot"):
-        with wave.open(stream, "rb") as wav:
-            if wav.getnchannels() != 2 or wav.getsampwidth() != 2:
-                raise ValueError("expected stereo 16-bit PCM WAV")
-            positions = _frame_positions(
-                wav.getnframes(), block_size, name.endswith("-hot"), rng
-            )
-            mark("index_ready")
-            for pos in positions:
-                wav.setpos(pos)
-                yield wav.readframes(16)
-    elif name == "multi-reader":
-        with open_file("data.bin") as second:
-            yield stream.read(1)
-            yield second.read(2)
-            yield stream.read(1)
-    elif name in ("random-sequential", "sequential-small"):
-        length = _length(stream)
-        if name == "random-sequential":
-            for pos in rng.sample(range(length), min(32, length)):
-                stream.seek(pos)
-                yield stream.read(1)
-        stream.seek(0)
-        mark("sequential_start")
-        length = min(length, block_size * 16)
-        probe = min(length, 64)
-        for _ in range(probe):
-            yield stream.read(1)
-        for offset in range(probe, length, chunk_size):
-            yield stream.read(min(chunk_size, length - offset))
-    elif name.startswith("parquet-"):
-        yield from _parquet(name, stream, mark)
-    elif name.startswith("hdf5-"):
-        yield from _hdf5(name, stream, mark)
-    elif name == "zip-one-image":
+    elif name == "txt-random":
+        for page in TXT_RANDOM_PAGES:
+            stream.seek(page * 4096)
+            data = stream.read(4096)
+            if len(data) != 4096:
+                raise ValueError("txt-random requires the full 512 MiB fixture")
+            yield data
+    elif name.startswith("zip-"):
         with ZipFile(stream) as archive:
-            mark("index_ready")
             if len(archive.infolist()) != ZIP_IMAGE_COUNT:
                 raise ValueError(f"expected {ZIP_IMAGE_COUNT} ZIP members")
-            yield archive.read(f"images/{ZIP_IMAGE_COUNT // 2:06d}.ppm")
-    elif name == "pdf":
-        yield from _pdf(stream, mark)
-    elif name in ("mp4-tail", "mp4-faststart"):
-        yield from _mp4(stream, mark)
+            if sequential:
+                for member in archive.infolist():
+                    yield archive.read(member)
+            else:
+                for image_id in (*ZIP_RANDOM_IMAGE_IDS, ZIP_RANDOM_IMAGE_IDS[0]):
+                    yield archive.read(f"images/{image_id:06d}.ppm")
+    elif name.startswith("parquet-"):
+        yield from _parquet(name, stream)
+    elif name.startswith("pdf"):
+        yield from _pdf(stream, sequential)
+    elif name.startswith("mp4-"):
+        yield from _mp4(stream, sequential)
 
 
 def run_workload(
-    name: str,
-    open_file: OpenFile,
-    *,
-    seed: int = 42,
-    chunk_size: int = 65536,
-    block_size: int = 64 * 1024,
-    mark: Mark | None = None,
+    name: str, open_file: OpenFile, *, chunk_size: int = 256 * 1024
 ) -> str:
-    """Run one workload and return its SHA-256 hex digest.
-
-    The scan after random probes and its control start with up to 64 single-byte
-    reads, then read batches up to a total of 16 blocks.
+    """Run a workload using the same fixed access order for every reader.
 
     :param name: Registered workload name.
     :param open_file: Callback to open a named fixture for binary reads.
-    :param seed: Random access seed.
-    :param chunk_size: Bytes per sequential batch.
-    :param block_size: Query spacing in bytes, independent of the S3 block size.
-    :param mark: Optional callback for phase boundaries.
-    :returns: Digest of the delivered bytes, query results or decoded content.
+    :param chunk_size: Bytes per sequential TXT read.
+    :returns: SHA-256 digest of the ordered query results.
     """
     if name not in WORKLOADS:
         raise ValueError(f"unknown workload: {name}")
-    if chunk_size < 1 or block_size < 1:
-        raise ValueError("chunk_size and block_size must be positive")
-    if mark is None:
-        mark = _observe
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
     digest = hashlib.sha256()
-    with open_file(WORKLOADS[name][0]) as stream:
-        mark("open")
-        if name == "open":
-            mark("first_result")
-        results = _results(
-            name, stream, open_file, random.Random(seed), chunk_size, block_size, mark
-        )
-        for i, result in enumerate(results):
-            if i == 0:
-                mark("first_result")
+    with open_file(WORKLOADS[name]) as stream:
+        for result in _results(name, stream, chunk_size):
             digest.update(result)
-    mark("closed")
     return digest.hexdigest()
