@@ -972,11 +972,10 @@ def s3_prefetch_open(
 ) -> S3PrefetchReader:
     """Open a seekable S3 reader with automatic read-ahead.
 
-    By default, opening fetches the first block. Read-ahead starts at zero,
-    grows as sequential reads cross block boundaries and resets when a seek
-    leaves the window. For a sequential scan, use :func:`s3_buffered_open`
-    with ``block_forward=8``, for example, to skip gradual growth and use a
-    fixed window on the first read. That opener also accepts ``max_buffer_size``.
+    By default, opening fetches the first block. For a sequential scan, use
+    :func:`s3_buffered_open` with ``block_forward=8``, for example, to skip gradual
+    growth and use a fixed window on the first read. That opener also accepts
+    ``max_buffer_size``.
 
     :param s3_url: S3 URL of the object to read.
     :param mode: Binary (``rb``) or text (``r``) mode.
@@ -1044,9 +1043,7 @@ def s3_share_cache_open(
     :param cache_key: Name of the cache group within the current thread.
     :param max_buffer_size: Shared budget in bytes for cached and in-flight
         ranges. Zero disables caching and read-ahead.
-    :param block_forward: Number of blocks to prefetch beyond the current block.
-        With ``None`` (default), the window starts at zero, grows as sequential
-        reads cross block boundaries and resets to zero on a seek outside it.
+    :param block_forward: Read-ahead adjusts automatically by default (``None``).
         If you know you will read sequentially, pass a positive integer such as
         ``block_forward=8`` to skip gradual growth and use a fixed window from
         the first read. Set ``0`` to disable read-ahead.
@@ -1226,9 +1223,7 @@ def s3_buffered_open(
     :param max_buffer_size: Buffer budget in bytes. For reads, the default is
         128 MiB and zero disables caching and read-ahead.
     :param block_size: Transfer block size in bytes (default 8 MiB for reads).
-    :param block_forward: Number of blocks to prefetch beyond the current block.
-        With ``None`` (default), the window starts at zero, grows as sequential
-        reads cross block boundaries and resets to zero on a seek outside it.
+    :param block_forward: Read-ahead adjusts automatically by default (``None``).
         If you know you will read sequentially, pass a positive integer such as
         ``block_forward=8`` to skip gradual growth and use a fixed window from
         the first read. Set ``0`` to disable read-ahead.
@@ -2780,9 +2775,7 @@ class S3Path(URIPath):
         :param max_buffer_size: Read cache budget in bytes. Zero disables caching
             and read-ahead.
         :param max_workers: Download threads, or ``None`` for a shared pool.
-        :param block_forward: Number of blocks to prefetch beyond the current block.
-            With ``None`` (default), the window starts at zero, grows as sequential
-            reads cross block boundaries and resets to zero on a seek outside it.
+        :param block_forward: Read-ahead adjusts automatically by default (``None``).
             If you know you will read sequentially, pass a positive integer such as
             ``block_forward=8`` to skip gradual growth and use a fixed window from
             the first read. Set ``0`` to disable read-ahead.

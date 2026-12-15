@@ -30,6 +30,7 @@ from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import (
     stage_fixtures,
 )
 from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
+    PDF_SIZE,
     generate_media,
 )
 
@@ -166,7 +167,10 @@ def run_trial(prefix: str, name: str, expected: str) -> dict:
             max_buffer_size=128 * 1024**2,
             block_forward=None,
         ) as reader:
-            # Both implementations submit their first background job on read.
+            # The old PDF has identical text, so its digest cannot detect stale uploads.
+            if filename == WORKLOADS["pdf"] and reader._content_size != PDF_SIZE:
+                raise ValueError("expected a 128 MiB PDF on S3")
+            # All implementations submit their first background job on read.
             # Drain only this trial's jobs before stopping the clock.
             reader._executor = pool
             yield reader
@@ -211,7 +215,7 @@ def _isolated_trial(root: Path, prefix: str, name: str, expected: str) -> dict:
 
 
 def main() -> None:
-    """Prepare samples, run paired measurements or execute a single worker."""
+    """Prepare samples, compare reader versions or execute a single worker."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare", help="generate all six objects")
@@ -221,9 +225,7 @@ def main() -> None:
     run.add_argument("directory", type=Path, help="local reference fixtures")
     run.add_argument("--workload", nargs="+", choices=WORKLOADS)
     run.add_argument("--s3-prefix", required=True)
-    run.add_argument(
-        "--baseline", type=Path, help="megfile 5.1 source tree for paired trials"
-    )
+    run.add_argument("--baseline", type=Path, help="megfile 5.1 source tree")
     run.add_argument("--repeat", type=int, default=3)
     worker = commands.add_parser("trial", help="run one isolated measurement")
     worker.add_argument("root", type=Path)
@@ -253,25 +255,27 @@ def main() -> None:
 
     if args.repeat < 1:
         parser.error("--repeat must be positive")
-    versions = [("6.0", Path(__file__).resolve().parents[3])]
-    if args.baseline:
-        baseline = args.baseline.resolve()
-        if (
-            not (baseline / "megfile/__init__.py").is_file()
-            or baseline == versions[0][1]
-        ):
-            parser.error("--baseline must point to a separate megfile source tree")
-        versions.insert(0, ("5.1", baseline))
+    current = Path(__file__).resolve().parents[3]
+    versions = [("6.0", current)]
+    if args.baseline is not None:
+        root = args.baseline.resolve()
+        if root == current or not (root / "megfile/__init__.py").is_file():
+            parser.error("5.1 must point to a separate megfile source tree")
+        versions.insert(0, ("5.1", root))
 
-    # Hash each local result once. Alternate the first version by round and case.
+    # Hash each local result once. Rotate the first version by round and case.
+    workloads = args.workload or WORKLOADS
+    if any(WORKLOADS[name] == WORKLOADS["pdf"] for name in workloads):
+        if (args.directory / WORKLOADS["pdf"]).stat().st_size != PDF_SIZE:
+            parser.error("expected a 128 MiB document.pdf, regenerate the fixtures")
     references = {
         name: run_workload(name, lambda key: (args.directory / key).open("rb"))
-        for name in args.workload or WORKLOADS
+        for name in workloads
     }
     for i in range(args.repeat):
         for index, (name, expected) in enumerate(references.items()):
-            order = versions if (i + index) % 2 == 0 else reversed(versions)
-            for label, root in order:
+            first = (i + index) % len(versions)
+            for label, root in versions[first:] + versions[:first]:
                 result = _isolated_trial(root, args.s3_prefix, name, expected)
                 print(
                     json.dumps(

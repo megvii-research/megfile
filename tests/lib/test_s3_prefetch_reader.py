@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from threading import Event
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from pytest_mock import MockerFixture
@@ -609,11 +609,18 @@ def test_s3_prefetch_reader_readinto(client):
         reader.readinto(bytearray(b"test"))
 
 
-@pytest.mark.parametrize(("budget", "forward"), [(0, None), (16, 0), (16, 1)])
+@pytest.mark.parametrize(
+    ("budget", "forward"), [(0, None), (16, 0), (16, 1), (16, None)]
+)
 def test_s3_prefetch_reader_changed_during_read(
     client: Any, budget: int, forward: int | None
 ) -> None:
-    """Detect changes on both direct range reads and prefetched blocks."""
+    """Detect changes on both direct range reads and prefetched blocks.
+
+    :param client: S3 client with the test object.
+    :param budget: Cache size in bytes.
+    :param forward: Fixed read-ahead or automatic scaling.
+    """
     with S3PrefetchReader(
         BUCKET,
         KEY,
@@ -854,7 +861,14 @@ def test_cold_demand_precedes_fixed_lookahead(
 def test_sparse_probes_then_sequential_read(
     client: Any, mocker: MockerFixture, capacity: int
 ) -> None:
-    """Sparse probes use exact ranges and a following scan reuses cached blocks."""
+    """Start with blocks, switch to exact ranges, then resume a scan.
+
+    :param client: S3 client with the test object.
+    :param mocker: Track the requested byte ranges.
+    :param capacity: Maximum number of cached blocks.
+    """
+    # Leave block zero cold for the scan that follows the scattered reads.
+    mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", True)
     content = bytes(range(128))
     client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
     get_object = mocker.spy(client, "get_object")
@@ -866,18 +880,255 @@ def test_sparse_probes_then_sequential_read(
         max_buffer_size=4 * capacity,
         max_workers=1,
     ) as reader:
-        for pos in [112, 92, 72, 52, 32]:
+        for i, pos in enumerate([112, 92, 72, 52, 32]):
             reader.seek(pos)
             assert reader.read(1) == content[pos : pos + 1]
-            assert get_object.call_args.kwargs["Range"] == f"bytes={pos}-{pos}"
+            end = pos + 3 if i < 3 else pos
+            assert get_object.call_args.kwargs["Range"] == f"bytes={pos}-{end}"
+            assert reader._block_forward == 0
+            assert (pos // 4 in reader._cached_blocks) == (i < 3)
+            assert len(reader._cached_blocks) <= capacity
         get_object.reset_mock()
         reader.seek(0)
         assert b"".join(reader.read(1) for _ in range(64)) == content[:64]
         for future in reader._futures.values():
             future.result(timeout=5)
-        # Sixteen blocks consumed, plus at most three blocks of lookahead.
-        assert 0 < get_object.call_count <= 16 + capacity - 1
+        # The first block is split between a sparse probe and the resumed scan.
+        assert [call.kwargs["Range"] for call in get_object.call_args_list[:2]] == [
+            "bytes=0-0",
+            "bytes=1-3",
+        ]
+        assert 17 <= get_object.call_count <= 17 + capacity - 1
         assert reader._block_forward == capacity - 1
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+def test_history_limits_short_scans_and_recovers(
+    client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
+) -> None:
+    """Read only the predicted two blocks, then resume growth on a long scan.
+
+    :param client: S3 client with the test object.
+    :param mocker: Inspect demand and speculative ranges.
+    :param reader_class: Reader with private or shared caching.
+    """
+    content = bytes(range(256)) * 3
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=8, max_buffer_size=128, max_workers=1
+    ) as reader:
+        for pos in (448, 96, 640):
+            reader.seek(pos)
+            assert b"".join(reader.read(2) for _ in range(8)) == content[pos : pos + 16]
+        for future in list(reader._futures.values()):
+            future.result(timeout=5)
+
+        get = mocker.spy(client, "get_object")
+        reader.seek(256)
+        assert reader.read(2) == content[256:258]
+        assert reader._block_forward == 1
+        assert reader._has_cached_block(33)
+        assert reader.read(14) == content[258:272]
+        assert reader._block_forward == 0
+        assert [call.kwargs["Range"] for call in get.call_args_list] == [
+            "bytes=256-263",
+            "bytes=264-271",
+        ]
+        assert reader.read(16) == content[272:288]
+        assert reader._block_forward == 0
+        assert reader.read(9) == content[288:297]
+        assert reader._block_forward == 2
+        reader.seek(512)
+        assert reader.read(1) == content[512:513]
+        assert reader._block_forward == 0
+        assert reader._has_cached_block(64)
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+def test_history_handles_sparse_pairs_across_boundaries(
+    client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
+) -> None:
+    """Recognize short runs separated by gaps larger than a block.
+
+    :param client: S3 client with the test object.
+    :param mocker: Verify the precise range requests for each short run.
+    :param reader_class: Reader with private or shared caching.
+    """
+    content = bytes(range(256))
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=16, max_buffer_size=16
+    ) as reader:
+        # The previous run ends in the block adjacent to the next target.
+        for pos in (14, 46, 78):
+            reader.seek(pos)
+            assert reader.read(3) + reader.read(3) == content[pos : pos + 6]
+
+        get = mocker.spy(client, "get_object")
+        reader.seek(110)
+        assert reader.read(3) == content[110:113]
+        buf = bytearray(3)
+        assert reader.readinto(buf) == 3
+        assert buf == content[113:116]
+        assert [call.kwargs["Range"] for call in get.call_args_list] == [
+            "bytes=110-112",
+            "bytes=113-115",
+        ]
+        assert reader.read(2) == content[116:118]
+        assert get.call_args.kwargs["Range"] == (
+            "bytes=116-127" if reader_class is S3PrefetchReader else "bytes=112-127"
+        )
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+@pytest.mark.parametrize("stride", [1, 3])
+def test_forward_stride_prefetch(
+    client: Any,
+    mocker: MockerFixture,
+    reader_class: type[S3PrefetchReader],
+    stride: int,
+) -> None:
+    """Predict the next block after two matching forward jumps.
+
+    :param client: S3 client with the test object.
+    :param mocker: Record speculative GETs as well as demand reads.
+    :param reader_class: Reader with private or shared caching.
+    :param stride: Distance in blocks between probes.
+    """
+    content = bytes(range(128))
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    get = mocker.spy(client, "get_object")
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=64, max_workers=1
+    ) as reader:
+        for i in range(3):
+            pos = i * stride * 4
+            reader.seek(pos)
+            assert reader.read(1) == content[pos : pos + 1]
+            if i < 2:
+                assert get.call_count == i + 1
+        for future in list(reader._futures.values()):
+            future.result(timeout=5)
+        assert [call.kwargs["Range"] for call in get.call_args_list] == [
+            f"bytes={pos}-{pos + 3}" for pos in range(0, 16 * stride, 4 * stride)
+        ]
+        assert reader._has_cached_block(3 * stride)
+        for i in range(3, 8):
+            pos = i * stride * 4
+            reader.seek(pos)
+            assert reader.read(1) == content[pos : pos + 1]
+        assert reader._block_forward == (4 if stride == 1 else 0)
+
+
+@pytest.mark.parametrize("capacity", [1, 4])
+def test_stride_respects_capacity_and_eof(
+    client: Any, mocker: MockerFixture, capacity: int
+) -> None:
+    """Skip predictions that cannot fit or fall beyond the last block.
+
+    :param client: S3 client with the test object.
+    :param mocker: Inspect all GETs, including speculative requests.
+    :param capacity: Number of cache slots available for range downloads.
+    """
+    get = mocker.spy(client, "get_object")
+    with S3ShareCacheReader(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=4 * capacity
+    ) as reader:
+        for pos in (0, 8, 16, 24, 32):
+            reader.seek(pos)
+            assert reader.read(1) == CONTENT[pos : pos + 1]
+            if pos == 16:
+                assert reader._has_cached_block(6) == (capacity > 1)
+            assert reader._available_buffer_size >= 0
+        assert reader.read() == CONTENT[33:]
+    assert [call.kwargs["Range"] for call in get.call_args_list] == [
+        "bytes=0-3",
+        "bytes=8-11",
+        "bytes=16-19",
+        "bytes=24-27",
+        "bytes=32-34",
+    ]
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+def test_sparse_readinto_keeps_hits_and_resumes_buffering(
+    client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
+) -> None:
+    """Count real misses, reuse cached blocks and buffer larger reads.
+
+    :param client: S3 client with the test object.
+    :param mocker: Inspect byte ranges and simulate a failed read.
+    :param reader_class: Reader with private or shared caching.
+    """
+    content = bytes(range(128))
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
+    get = mocker.spy(client, "get_object")
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=8, max_buffer_size=64, max_workers=1
+    ) as reader:
+        for pos in [104, 40, 88]:
+            reader.seek(pos)
+            assert reader.read(1) == content[pos : pos + 1]
+            assert get.call_args.kwargs["Range"] == f"bytes={pos}-{pos + 7}"
+            reader.seek(72)
+            assert reader.read(0) == b""
+            reader.seek(128)
+            assert reader.read(1) == b""
+        reader.seek(17)
+        with patch.object(reader, "_fetch_response", side_effect=IOError):
+            with pytest.raises(IOError):
+                reader.read(2)
+        assert reader.tell() == 17
+        buf = bytearray(2)
+        assert reader.readinto(buf) == 2
+        assert buf == content[17:19]
+        assert get.call_args.kwargs["Range"] == "bytes=17-18"
+        assert not reader._has_cached_block(2)
+        get.reset_mock()
+        reader.seek(41)
+        assert reader.read(1) == content[41:42]
+        get.assert_not_called()
+        reader.seek(25)
+        assert reader.read(3) == content[25:28]
+        assert get.call_args.kwargs["Range"] == "bytes=24-31"
+        reader.seek(80)
+        assert reader.readline(1) == content[80:81]
+        assert reader._has_cached_block(10)
+
+
+@pytest.mark.parametrize("reader_class", [S3PrefetchReader, S3ShareCacheReader])
+def test_jump_caches_block_and_reuses_it(
+    client: Any, mocker: MockerFixture, reader_class: type[S3PrefetchReader]
+) -> None:
+    """Reset read-ahead on a jump and retain the target until eviction.
+
+    :param client: S3 client with the test object.
+    :param mocker: Track GETs after the initial scan.
+    :param reader_class: Reader with private or shared caching.
+    """
+    with reader_class(
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=20, max_workers=1
+    ) as reader:
+        assert reader.read(5) == CONTENT[:5]
+        assert reader._block_forward == 1
+        for future in list(reader._futures.values()):
+            future.result(timeout=5)
+
+        get = mocker.spy(client, "get_object")
+        reader.seek(25)
+        assert reader._block_forward == 0
+        get.assert_not_called()
+        buf = bytearray(1)
+        assert reader.readinto(buf) == 1
+        assert buf == CONTENT[25:26]
+        assert reader._block_forward == 0
+        reader.seek(1)
+        assert reader.read(1) == CONTENT[1:2]
+        reader.seek(27)
+        assert reader.read(1) == CONTENT[27:28]
+        get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=24-27")
+        assert reader.read(1) == CONTENT[28:29]
+        assert reader._block_forward == 1
 
 
 @pytest.mark.parametrize("jump", [False, True], ids=["close", "seek"])
@@ -989,8 +1240,8 @@ def test_seek_prioritizes_queued_demand(client: Any, mocker: MockerFixture) -> N
     ("budget", "forward", "length", "ranges"),
     [
         (0, None, 9, ["bytes=13-16", "bytes=17-20", "bytes=21-21"]),
-        (4, None, 8, ["bytes=13-16", "bytes=17-20"]),
-        (12, None, 8, ["bytes=13-20"]),
+        (4, 0, 8, ["bytes=13-16", "bytes=17-20"]),
+        (12, 0, 8, ["bytes=13-20"]),
         (12, 0, 17, ["bytes=13-20", "bytes=21-28", "bytes=29-29"]),
     ],
 )
@@ -1039,7 +1290,7 @@ def test_shared_direct_read_available_bytes(client: Any, mocker: MockerFixture) 
     mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
     client.put_object(Bucket=BUCKET, Key="peer", Body=CONTENT)
     with S3ShareCacheReader(
-        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=16
+        BUCKET, KEY, s3_client=client, block_size=4, max_buffer_size=16, block_forward=0
     ) as reader:
         with S3ShareCacheReader(
             BUCKET, "peer", s3_client=client, block_size=6, max_buffer_size=16
@@ -1058,7 +1309,7 @@ def test_shared_direct_read_available_bytes(client: Any, mocker: MockerFixture) 
         get.assert_called_once_with(Bucket=BUCKET, Key=KEY, Range="bytes=13-20")
 
 
-def test_seek_batches_bounded_demand(client: Any, mocker: MockerFixture) -> None:
+def test_direct_read_retries_bounded_demand(client: Any, mocker: MockerFixture) -> None:
     """Retry both direct requests when the second one fails.
 
     :param client: S3 client with the test object.
@@ -1068,7 +1319,13 @@ def test_seek_batches_bounded_demand(client: Any, mocker: MockerFixture) -> None
     client.put_object(Bucket=BUCKET, Key=KEY, Body=content)
     mocker.patch("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
     with S3PrefetchReader(
-        BUCKET, KEY, s3_client=client, block_size=16, max_buffer_size=32, max_workers=1
+        BUCKET,
+        KEY,
+        s3_client=client,
+        block_size=16,
+        max_buffer_size=32,
+        block_forward=0,
+        max_workers=1,
     ) as reader:
         reader.seek(47)
         original = client.get_object

@@ -1,4 +1,4 @@
-"""Render the offline prefetch reader comparison from paired JSON Lines trials."""
+"""Render the offline prefetch reader comparison from JSON Lines trials."""
 
 import argparse
 import json
@@ -17,10 +17,10 @@ VERSIONS = ("5.1", "6.0")
 
 
 def summarize(trials: Iterable[dict]) -> list[dict]:
-    """Validate the three pairs per case and take independent metric medians.
+    """Validate three trials per reader and take independent metric medians.
 
     :param trials: Verified trial records from the benchmark runner.
-    :returns: One row per workload with values in baseline and candidate order.
+    :returns: One row per workload with values in the order of VERSIONS.
     :raises ValueError: For invalid, duplicate, missing or inconsistent trials.
     """
     samples = {}
@@ -57,19 +57,16 @@ def summarize(trials: Iterable[dict]) -> list[dict]:
     return rows
 
 
-def render_report(trials: Path, output: Path, revision: str, measured: date) -> None:
+def render_report(trials: Path, output: Path, measured: date) -> None:
     """Replace the embedded data in the self-contained HTML report.
 
-    :param trials: Raw paired JSON Lines records.
+    :param trials: Raw JSON Lines records for both readers.
     :param output: Destination HTML, which may be the bundled report itself.
-    :param revision: Candidate Git commit.
     :param measured: Measurement date.
     """
     with trials.open(encoding="utf-8") as stream:
         rows = summarize(json.loads(line) for line in stream if line.strip())
-    if not re.fullmatch("[0-9a-f]{7,40}", revision):
-        raise ValueError("expected a candidate commit hash")
-    data = {"date": measured.isoformat(), "revision": revision, "rows": rows}
+    data = {"date": measured.isoformat(), "rows": rows}
     template = REPORT.read_text(encoding="utf-8")
     start = template.index('<script type="application/json" id="measurements">')
     start = template.index("\n", start) + 1
@@ -81,14 +78,13 @@ def render_report(trials: Path, output: Path, revision: str, measured: date) -> 
 
 
 def main() -> None:
-    """Generate an HTML report from a complete pair of reader runs."""
+    """Generate an HTML report comparing both readers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trials", type=Path)
     parser.add_argument("--output", type=Path, default=REPORT)
-    parser.add_argument("--revision", required=True, help="candidate commit")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args()
-    render_report(args.trials, args.output, args.revision, args.date)
+    render_report(args.trials, args.output, args.date)
 
 
 if __name__ == "__main__":

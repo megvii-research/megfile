@@ -193,9 +193,7 @@ class HttpPath(URIPath):
         :param block_size: Size of each download block in bytes (default 8 MiB).
         :param max_buffer_size: Read cache budget in bytes (default 128 MiB).
             Zero disables caching and read-ahead.
-        :param block_forward: Number of blocks to prefetch beyond the current block.
-            With ``None`` (default), the window starts at zero, grows as sequential
-            reads cross block boundaries and resets to zero on a seek outside it.
+        :param block_forward: Read-ahead adjusts automatically by default (``None``).
             If you know you will read sequentially, pass a positive integer such as
             ``block_forward=8`` to skip gradual growth and use a fixed window from
             the first read. Set ``0`` to disable read-ahead.

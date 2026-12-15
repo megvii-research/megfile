@@ -480,7 +480,10 @@ def test_hdfs_open(http_mocker):
 
 
 def test_hdfs_reader_inclusive_ranges(mocker: MockerFixture) -> None:
-    """Use inclusive range lengths for a head block, sparse probe and final block."""
+    """Cache the partial final block and preserve one-byte direct reads.
+
+    :param mocker: Record HDFS offsets and lengths.
+    """
     data = bytes(range(19))
     client = mocker.Mock()
     client.status.return_value = {"length": len(data)}
@@ -495,11 +498,17 @@ def test_hdfs_reader_inclusive_ranges(mocker: MockerFixture) -> None:
     ) as f:
         assert f.read(1) == data[:1]
         client.read.assert_called_with("/file", offset=0, length=4)
+        client.read.reset_mock()
         f.seek(16)
         assert f.read(1) == data[16:17]
-        client.read.assert_called_with("/file", offset=16, length=1)
         assert f.read() == data[17:]
-        client.read.assert_called_with("/file", offset=16, length=3)
+        client.read.assert_called_once_with("/file", offset=16, length=3)
+
+    client.read.reset_mock()
+    with HdfsPrefetchReader("/file", client=client, max_buffer_size=0) as f:
+        f.seek(16)
+        assert f.read(1) == data[16:17]
+        client.read.assert_called_once_with("/file", offset=16, length=1)
 
 
 def test_hdfs_open_pickle(http_mocker):

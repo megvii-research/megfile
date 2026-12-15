@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from av import VideoFrame
 
 OpenFile = Callable[[str], AbstractContextManager[BinaryIO]]
+PDF_PAGE_COUNT = 64
 
 # Fixed permutations and samples keep the I/O sequence independent of CLI seeds.
 # Row groups 0 through 31 were shuffled once with random.Random(42).
@@ -296,13 +297,20 @@ def _pdf(stream: BinaryIO, sequential: bool) -> Iterator[bytes]:
     :param stream: Seekable PDF input.
     :param sequential: Read all pages in order.
     :yields: Page number and UTF-8 text for verification.
+    :raises ValueError: If the PDF layout or page content is invalid.
     """
     from pypdf import PdfReader
 
-    reader = PdfReader(stream)
-    if len(reader.pages) != 64:
-        raise ValueError("expected 64 PDF pages")
-    for i in range(64) if sequential else (0, 47, 6, 47):
+    # Non-strict mode probes every object header, including unused content streams.
+    reader = PdfReader(stream, strict=True)
+    if len(reader.pages) != PDF_PAGE_COUNT:
+        raise ValueError(f"expected {PDF_PAGE_COUNT} PDF pages")
+    # Both layouts have the same size and text. Check the last page dictionary's
+    # offset in the loaded xref to reject old samples without reading page content.
+    ref = reader.pages[-1].indirect_reference
+    if ref is None or reader.xref[ref.generation][ref.idnum] >= 8 * 1024**2:
+        raise ValueError("expected PDF page dictionaries in the first 8 MiB")
+    for i in range(PDF_PAGE_COUNT) if sequential else (0, 47, 6, 47):
         content = reader.pages[i].extract_text()
         if not content:
             raise ValueError(f"missing text on page {i + 1}")

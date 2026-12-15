@@ -16,6 +16,10 @@ from scripts.benchmark.s3_prefetch_reader_test import s3_prefetch
 from scripts.benchmark.s3_prefetch_reader_test.prefetch_workloads import (
     WORKLOADS,
     generate_fixtures,
+    run_workload,
+)
+from scripts.benchmark.s3_prefetch_reader_test.prepare_prefetch_media import (
+    _write_pdf,
 )
 from scripts.benchmark.s3_prefetch_reader_test.report import (
     REPORT,
@@ -111,10 +115,70 @@ def test_prefetch_trial(
         assert reader.read() == content
 
 
+def test_pdf_page_jumps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """跳页只下载首尾块和第 48、7 页所在的块，回读不重复下载。
+
+    :param tmp_path: 正式大小的 PDF 样本目录。
+    :param monkeypatch: 以本地 Range 请求替代 S3 网络访问。
+    """
+    pytest.importorskip("pypdf")
+    _write_pdf(tmp_path / "document.pdf")
+    expected = run_workload("pdf", lambda key: (tmp_path / key).open("rb"))
+    client = Mock(wraps=LocalRanges(tmp_path))
+    monkeypatch.setattr("megfile.lib.s3_prefetch_reader.READER_LAZY_PREFETCH", False)
+    monkeypatch.setattr(
+        s3_prefetch, "get_s3_client_with_cache", Mock(return_value=client)
+    )
+    trial = run_trial("s3://benchmark", "pdf", expected)
+    assert trial["requests"] == 4
+    assert trial["download_bytes"] == 32 * 1024**2
+    block_size = 8 * 1024**2
+    assert {call.kwargs["Range"] for call in client.get_object.call_args_list} == {
+        f"bytes={i * block_size}-{(i + 1) * block_size - 1}" for i in (0, 15, 11, 1)
+    }
+
+
+def test_reject_stale_pdf(
+    tmp_path: Path,
+    s3_empty_client: BaseClient,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """即使提取到的文字相同，也不能复用尺寸不符的本地或远程样本。
+
+    :param tmp_path: 本地样本目录。
+    :param s3_empty_client: 模拟的 S3 客户端。
+    :param monkeypatch: 指定 PDF 跳读任务。
+    :param capsys: 核对命令行报错原因。
+    """
+    monkeypatch.setattr(s3_prefetch, "READER_LAZY_PREFETCH", False)
+    (tmp_path / "document.pdf").touch()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark",
+            "run",
+            str(tmp_path),
+            "--s3-prefix",
+            "s3://benchmark",
+            "--workload",
+            "pdf",
+        ],
+    )
+    with pytest.raises(SystemExit, match="2"):
+        main()
+    assert "128 MiB" in capsys.readouterr().err
+    s3_empty_client.create_bucket(Bucket="benchmark")
+    s3_empty_client.put_object(Bucket="benchmark", Key="document.pdf", Body=b"old")
+    with pytest.raises(ValueError, match="128 MiB"):
+        run_trial("s3://benchmark", "pdf", "unused")
+
+
 def test_case_order_and_process_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """校验两版的先后顺序，以及每项本地基准的一致性。
+    """校验两个版本的轮换顺序，以及每项本地基准的一致性。
 
     :param tmp_path: 样本和对照版本目录。
     :param monkeypatch: 用本地断言替代独立子进程。
@@ -161,23 +225,23 @@ def test_case_order_and_process_selection(
             "head",
             "txt",
             "--repeat",
-            "2",
+            "3",
         ],
     )
     main()
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [r["label"] for r in records] == [
-        "5.1",
-        "6.0",
-        "6.0",
-        "5.1",
-        "6.0",
-        "5.1",
-        "5.1",
-        "6.0",
-    ]
-    assert [p == baseline for p in paths] == [r["label"] == "5.1" for r in records]
-    assert [r["iteration"] for r in records] == [1] * 4 + [2] * 4
+    roots = {"5.1": baseline, "6.0": Path(__file__).resolve().parents[1]}
+    assert paths == [roots[r["label"]] for r in records]
+    assert len(records) == 12
+    for i in range(3):
+        for j, name in enumerate(("head", "txt")):
+            start = (i * 2 + j) * len(VERSIONS)
+            group = records[start : start + len(VERSIONS)]
+            assert all(r["workload"] == name and r["iteration"] == i + 1 for r in group)
+            first = (i + j) % len(VERSIONS)
+            assert (
+                tuple(r["label"] for r in group) == VERSIONS[first:] + VERSIONS[:first]
+            )
 
 
 def _trials() -> list[dict]:
@@ -192,12 +256,12 @@ def _trials() -> list[dict]:
             workload=name,
             iteration=i + 1,
             sha256="a" * 64,
-            elapsed_ms=[1, 3, 2][i],
-            requests=[2, 1, 3][i],
-            download_bytes=[10, 20, 30][i],
+            elapsed_ms=[1, 3, 2][i] * scale,
+            requests=[2, 1, 3][i] * scale,
+            download_bytes=[10, 20, 30][i] * scale,
         )
         for name in WORKLOADS
-        for version in VERSIONS
+        for scale, version in enumerate(VERSIONS, 1)
         for i in range(3)
     ]
 
@@ -231,25 +295,39 @@ def test_render_report(tmp_path: Path) -> None:
     :param tmp_path: 测试数据和生成报告的临时目录。
     """
     raw = tmp_path / "trials.jsonl"
-    raw.write_text("\n".join(map(json.dumps, _trials())), encoding="utf-8")
+    raw.write_text("\n".join(map(json.dumps, reversed(_trials()))), encoding="utf-8")
     output = tmp_path / "report.html"
-    render_report(raw, output, "abcdef0", date(2026, 12, 15))
+    render_report(raw, output, date(2026, 12, 15))
     report = _measurements(output)
     assert report["date"] == "2026-12-15"
-    assert report["revision"] == "abcdef0"
     for row in report["rows"]:
-        assert row["elapsed_ms"] == [2, 2]
-        assert row["requests"] == [2, 2]
-        assert row["download_bytes"] == [20, 20]
+        assert row["elapsed_ms"] == [2, 4]
+        assert row["requests"] == [2, 4]
+        assert row["download_bytes"] == [20, 40]
+
+
+def test_benchmark_guide_links_to_report() -> None:
+    """确保指南直接链接到独立报告，报告内不含跳转链接。"""
+    guide = REPORT.with_name("prefetch-reader-guide.rst").read_text(encoding="utf-8")
+    assert f"<./{REPORT.name}>" in guide
+    assert "<iframe" not in guide
+    assert not re.search(r"<a\b|\bhref\s*=", REPORT.read_text(encoding="utf-8"), re.I)
 
 
 def test_published_report() -> None:
-    """确保英文报告只对比一个网络环境下两版的 15 项测试、3 个指标。"""
+    """确保报告以首列 5.1 为基准，对比两个版本的 15 项测试、3 个指标。"""
     html = REPORT.read_text(encoding="utf-8")
     assert '<html lang="en">' in html
     assert not re.search(r"[\u4e00-\u9fff]", html)
     assert "20 ms" in html and "10 Gbit/s" in html
     assert "unrestricted" not in html.lower()
+    assert VERSIONS == ("5.1", "6.0")
+    assert 'PDF: "128 MiB"' in html
+    assert "6.0-" not in html
+    assert "Change vs. 5.1 (100%)" in html
+    assert re.findall(r'<span class="number-key">([^<]+)</span>', html) == list(
+        VERSIONS
+    )
     assert re.findall(r'data-key="([a-z_]+)"', html) == [
         "elapsed_ms",
         "requests",
@@ -261,5 +339,5 @@ def test_published_report() -> None:
     for row in rows:
         assert set(row) == {"workload", *METRICS}
         for key in METRICS:
-            assert len(row[key]) == 2
+            assert len(row[key]) == len(VERSIONS)
             assert all(value > 0 for value in row[key])

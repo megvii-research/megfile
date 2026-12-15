@@ -149,13 +149,27 @@ def test_zip_random_replays_fixed_order(
     assert digest == hashlib.sha256(expected).hexdigest()
 
 
+def test_pdf_layout(tmp_path: Path) -> None:
+    """正式 PDF 恰好占用 16 个块，所有页面字典都在首块的内容流之前。
+
+    :param tmp_path: 临时 PDF 样本目录。
+    """
+    path = tmp_path / "document.pdf"
+    _write_pdf(path)
+    assert path.stat().st_size == 128 * 1024**2
+    with path.open("rb") as stream:
+        header, marker, _ = stream.read(8 * 1024**2).partition(b"\nstream\n")
+    assert marker
+    assert header.count(b"/Type /Page ") == 64
+
+
 def test_pdf_pages(tmp_path: Path) -> None:
     """用真实解析器核对顺序和跳读的页码及文本。
 
     :param tmp_path: 小型 PDF 样本目录。
     """
     pytest.importorskip("pypdf")
-    _write_pdf(tmp_path / "document.pdf", 32)
+    _write_pdf(tmp_path / "document.pdf", small=True)
     for name, pages in (("pdf", (0, 47, 6, 47)), ("pdf-sequential", range(64))):
         expected = b"".join(
             struct.pack("<I", i) + f"PREFETCH-PAGE-{i + 1:03d}".encode() for i in pages

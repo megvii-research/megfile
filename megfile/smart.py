@@ -764,11 +764,8 @@ def smart_open(
         readers share a pool of eight threads per reader class and process.
     :param max_buffer_size: Buffer budget in bytes. Prefetch readers default
         to 128 MiB. Set to ``0`` to disable caching and read-ahead.
-    :param block_forward: Number of blocks to prefetch beyond the current block
-        for S3, HTTP(S), HDFS and WebDAV readers that support prefetching.
-        With ``None`` (default), the window starts at zero, grows as sequential
-        reads cross block boundaries (1, 2, 4, ...), and resets to zero when
-        a seek leaves the window. If you know you will read sequentially,
+    :param block_forward: Read-ahead for S3, HTTP(S), HDFS and WebDAV adjusts
+        automatically by default (``None``). If you know you will read sequentially,
         pass a positive integer to skip gradual growth and use a fixed window
         from the first read. With the default eight workers, try ``block_forward=8``.
         The cache must then hold the current block and eight blocks ahead

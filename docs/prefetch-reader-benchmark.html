@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prefetch reader benchmark · megfile 5.1 vs. 6.0</title>
+<title>Prefetch reader benchmark · megfile 5.1 and 6.0</title>
 <style>
 :root {
   color-scheme: light;
@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; }
 body, h1, h2, p { margin: 0; }
-main { width: min(1080px, 92%); margin: auto; padding-bottom: 64px; }
+main { width: min(1040px, 92%); margin: auto; padding-bottom: 64px; }
 header, .brand, .controls, .metrics, button, .number-key { display: flex; align-items: center; }
 header, .controls { justify-content: space-between; }
 header { border-bottom: 1px solid #cedbd5; padding: 20px 0; font-size: 14px; }
@@ -24,7 +24,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 time { color: var(--muted); }
 h1 { font-size: clamp(28px, 4vw, 43px); letter-spacing: -.04em; line-height: 1.2; margin: 30px 0 9px; }
 p, li { color: var(--muted); }
-.intro { margin-bottom: 24px; }
+.intro { margin-bottom: 24px; text-wrap: balance; }
 .panel { background: #fff; border: 1px solid #cddbd4; border-radius: 12px; }
 .toolbar { background: white; border-radius: 12px 12px 0 0; position: sticky; top: 0; z-index: 2; }
 .controls { padding: 16px 20px; gap: 16px; flex-wrap: wrap; }
@@ -38,24 +38,26 @@ button:hover:not([aria-pressed="true"]) { background: #deebe5; }
 select { padding: 6px 12px; background: white; border: 1px solid #b9cbc3; }
 .rule { font-size: 13px; color: var(--muted); padding: 0 22px 14px; }
 table { border-spacing: 0; table-layout: fixed; width: 100%; font-size: 14px; }
-th, td { text-align: left; padding: 11px 12px; border-top: 1px solid var(--line); }
-th:first-child { padding-left: 22px; width: 27%; }
-th:last-child, td:last-child { padding-right: 22px; }
-th.num { width: 15%; }
+th, td { text-align: left; padding: 11px 7px; border-top: 1px solid var(--line); }
+th:first-child { padding-left: 22px; width: 24%; }
+th:last-child, td:last-child { padding-right: 16px; }
+th.num { width: 16%; }
+th.num:last-child { width: 18%; }
 thead th { position: sticky; top: var(--toolbar-height, 0); background: #fff; color: var(--muted); font-size: 13px; font-weight: 600; }
 .number-key { justify-content: flex-end; gap: 7px; }
 .number-key::before { content: ""; border-radius: 2px; height: 10px; width: 10px; background: var(--blue); }
-th:last-child .number-key::before { background: var(--green); }
+th:nth-child(4) .number-key::before, .bar:nth-child(2) { background: var(--green); }
 .group th { font-size: 13px; font-weight: 750; color: #28473e; background: #eef4f1; padding-block: 7px; }
 .group span { margin-left: 10px; font-weight: 400; color: #526c63; }
 tbody th { font-weight: 550; }
 td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.change { color: var(--muted); margin-left: 3px; font-size: .86em; }
 td:nth-child(3) { color: #385286; }
-td:last-child { color: #07634f; }
+td:nth-child(4) { color: #07634f; }
 tbody tr:hover { background: #f9fbfa; }
 .chart { padding-block: 8px; background: repeating-linear-gradient(to right, #edf1ef 0 1px, transparent 1px 25%) content-box; }
-.bar { height: 8px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--blue); }
-.bar + .bar { margin-top: 4px; background: var(--green); }
+.bar { height: 9px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--blue); }
+.bar + .bar { margin-top: 3px; }
 .note { border-top: 1px solid var(--line); padding: 14px 22px; font-size: 13px; }
 h2 { font-size: 23px; letter-spacing: -.02em; margin: 32px 0 12px; }
 dl { margin: 0; font-size: 15px; }
@@ -63,17 +65,17 @@ dl div { display: grid; grid-template-columns: 160px 1fr; border-top: 1px solid 
 dt { font-weight: 650; }
 dd { margin: 0; color: var(--muted); }
 code { font-size: .95em; }
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .controls { padding: 12px; }
   button { padding: 6px 10px; }
-  th:first-child { width: 30%; }
-  th.num { width: 17%; }
+  th.num { width: 18%; }
+  th.num:last-child { width: 20%; }
   .rule, .note { padding-inline: 12px; }
   th, td { padding: 9px 6px; }
   th:first-child { padding-left: 12px; }
   th:last-child, td:last-child { padding-right: 12px; }
 }
-@media (max-width: 680px) {
+@media (max-width: 800px) {
   main { width: 94%; }
   header { padding: 14px 0; font-size: 12px; }
   h1 { margin-top: 20px; }
@@ -84,29 +86,27 @@ code { font-size: .95em; }
   button svg { display: none; }
   .rule, select, .note { font-size: 12px; }
   select { width: 100%; }
-  table { font-size: 12px; }
-  th:first-child { width: 39%; }
-  th.num { width: 21%; }
+  table, thead th { font-size: 12px; }
+  th:first-child { width: 28%; padding-left: 8px; }
+  th.num { width: 20%; }
+  th.num:last-child { width: 22%; }
   th, td { padding: 8px 3px; }
-  th:first-child { padding-left: 8px; }
   th:last-child, td:last-child { padding-right: 8px; }
-  .number-key { gap: 4px; }
-  thead th { font-size: 12px; }
   dl div { display: block; }
   dd { margin-top: 4px; }
 }
-@media (max-width: 400px) {
+@media (max-width: 540px) {
+  .brand { font-size: 16px; gap: 4px; }
   .chart, #axis { display: none; }
-  th:first-child { width: 47%; }
-  th.num { width: 26.5%; }
+  th:first-child { width: 40%; }
+  th.num, th.num:last-child { width: 30%; }
   td:not(.chart)::after { display: block; content: ""; width: var(--width); min-width: 1px;
     height: 3px; border-radius: 2px; margin-top: 3px; background: currentColor; }
-  .brand { font-size: 16px; gap: 4px; }
-  time { font-size: 11px; }
+  .change { display: block; margin-left: 0; font-size: .92em; }
 }
 @media screen and (max-height: 540px) {
   .toolbar { position: static; }
-  thead th { top: 0; }
+  thead, thead th { top: 0; }
 }
 @media print {
   .controls { display: none; }
@@ -127,7 +127,7 @@ code { font-size: .95em; }
   <time></time>
 </header>
 <h1>Prefetch reader benchmark</h1>
-<p class="intro">megfile 5.1 vs. 6.0 candidate on MinIO &nbsp;·&nbsp; 20 ms added delay &nbsp;·&nbsp; 10 Gbit/s aggregate cap</p>
+<p class="intro">megfile 5.1 and 6.0 on MinIO &nbsp;·&nbsp; 20 ms added delay &nbsp;·&nbsp; 10 Gbit/s aggregate cap</p>
 <section class="panel" aria-label="Comparison by workload">
   <div class="toolbar">
   <div class="controls">
@@ -151,9 +151,9 @@ code { font-size: .95em; }
       <option>Parquet</option><option>PDF</option>
     </select>
   </div>
-  <div class="rule" role="status" id="scale"></div>
+  <div class="rule" id="comparison"><span role="status" id="scale"></span> · Change vs. 5.1 (100%)</div>
   </div>
-  <table aria-describedby="scale note">
+  <table aria-describedby="comparison note">
     <thead><tr>
       <th scope="col" id="workload">Workload</th>
       <th scope="col" id="axis">Comparison</th>
@@ -168,27 +168,28 @@ code { font-size: .95em; }
 <section id="method">
 <h2>Methodology</h2>
 <dl>
-  <div><dt>Readers</dt><dd>megfile 5.1.0 (<code>58e8401</code>) and the 6.0 candidate (<code id="revision"></code>). Both used <code>smart_open</code> with 8 MiB blocks, automatic read-ahead, a 128 MiB cache and eight workers.</dd></div>
+  <div><dt>Readers</dt><dd>megfile 5.1.0 (<code>58e8401</code>) and 6.0 (current source tree) both use <code>smart_open</code> with 8 MiB blocks, automatic read-ahead, a 128 MiB cache and eight workers.</dd></div>
+  <div><dt>Sequential reads</dt><dd>5.1 starts with a full window. In 6.0, the first read uses one block. As a scan crosses block boundaries, the reader prefetches 1, 2, 4, 8 and finally 15 blocks ahead.</dd></div>
+  <div><dt>Seeks in 6.0</dt><dd>A seek outside the window resets read-ahead. Repeated forward strides can trigger targeted prefetch. After three distant, irregular jumps, the shortest recent run limits read-ahead. If each run covered at most 4 MiB, small reads can request exact byte ranges on cache misses. Scanning 32 MiB continuously restores normal window growth.</dd></div>
   <div><dt>Network</dt><dd>MinIO ran in a dedicated container. Its outbound interface added 20 ms of delay and limited all connections together to 10 Gbit/s. This is the configured limit. Actual throughput depends on the host and the workload.</dd></div>
-  <div><dt>Sampling</dt><dd>15 workloads × 2 readers × 3 trials. Each trial started in a fresh process with the same objects and access order. The version that ran first alternated between rounds. Every result matched its local SHA-256 reference. Each displayed metric is the median of three trials.</dd></div>
+  <div><dt>Sampling</dt><dd>15 workloads × 2 readers × 3 trials. Each trial ran in a fresh process and matched its local SHA-256 reference. Each metric shows the median of three trials. The PDF trials alternated readers. Other workloads were measured in separate runs with matching files, access order and network settings. Host load can affect timings.</dd></div>
   <div><dt>TXT</dt><dd>Preview the first 4 KiB, scan to EOF in 256 KiB chunks, or read 32 fixed 4 KiB pages from different blocks.</dd></div>
   <div><dt>ZIP64</dt><dd>Read all 100,000 uncompressed images in archive order, or read 32 fixed images by name and revisit the first. Each case opens the archive once.</dd></div>
   <div><dt>MP4</dt><dd>Use two copies of the same 45-second video with the index before or after the media data. Decode all frames, or decode the first frame and then eight frames at each of 80%, 10% and 60% of the duration.</dd></div>
   <div><dt>Parquet</dt><dd>Read all 16 columns from 32 row groups in order or in a fixed permutation. Projection reads the first and last columns. Filtering uses footer statistics to read those two columns only in groups 0 and 31. PyArrow pre-buffering and threaded reads are disabled.</dd></div>
-  <div><dt>PDF</dt><dd>Extract the text of all 64 pages in order, or visit pages 1, 48, 7 and 48 on one open document.</dd></div>
+  <div><dt>PDF</dt><dd>Use pypdf 6.1.1 with <code>strict=True</code> to extract text from all 64 pages in order, or visit pages 1, 48, 7 and 48 on one open document. The 128 MiB sample groups page dictionaries in the first block and stores the cross-reference table at the end. This lets the parser skip unrelated page content during jumps.</dd></div>
 </dl>
 </section>
 </main>
 <script type="application/json" id="measurements">
 {
   "date": "2026-12-15",
-  "revision": "5d8a66e",
   "rows": [
     {
       "workload": "head",
       "elapsed_ms": [
         1500.3680177032948,
-        567.5225146114826
+        567.297606728971
       ],
       "requests": [
         16,
@@ -203,7 +204,7 @@ code { font-size: .95em; }
       "workload": "txt",
       "elapsed_ms": [
         4209.889273159206,
-        4459.993046708405
+        4418.997855857015
       ],
       "requests": [
         64,
@@ -218,7 +219,7 @@ code { font-size: .95em; }
       "workload": "txt-random",
       "elapsed_ms": [
         7728.820728138089,
-        1305.4904332384467
+        2461.1827060580254
       ],
       "requests": [
         59,
@@ -226,44 +227,44 @@ code { font-size: .95em; }
       ],
       "download_bytes": [
         402698240,
-        8515584
+        33669120
       ]
     },
     {
       "workload": "zip-sequential",
       "elapsed_ms": [
         5639.113558456302,
-        6163.030251860619
+        6641.693788580596
       ],
       "requests": [
         65,
-        66
+        65
       ],
       "download_bytes": [
         544917892,
-        544917914
+        544917892
       ]
     },
     {
       "workload": "zip-random",
       "elapsed_ms": [
         8910.776741802692,
-        11132.341618649662
+        5135.376664809883
       ],
       "requests": [
         62,
-        49
+        76
       ],
       "download_bytes": [
         394120282,
-        209545098
+        58671434
       ]
     },
     {
       "workload": "mp4-faststart-sequential",
       "elapsed_ms": [
         10790.866036899388,
-        11095.887356437743
+        10752.944909967482
       ],
       "requests": [
         32,
@@ -278,22 +279,22 @@ code { font-size: .95em; }
       "workload": "mp4-faststart",
       "elapsed_ms": [
         2733.5640536621213,
-        2612.417987547815
+        2485.1577235385776
       ],
       "requests": [
         26,
-        9
+        6
       ],
       "download_bytes": [
         218103808,
-        51239296
+        50331648
       ]
     },
     {
       "workload": "mp4-tail-sequential",
       "elapsed_ms": [
         12018.351809121668,
-        12873.653921298683
+        11611.535476520658
       ],
       "requests": [
         34,
@@ -301,59 +302,59 @@ code { font-size: .95em; }
       ],
       "download_bytes": [
         285071526,
-        268371337
+        276682918
       ]
     },
     {
       "workload": "mp4-tail",
       "elapsed_ms": [
         2681.4265167340636,
-        2627.162261866033
+        2673.3670802786946
       ],
       "requests": [
         27,
-        10
+        12
       ],
       "download_bytes": [
         226421843,
-        51245750
+        43251513
       ]
     },
     {
       "workload": "parquet-all",
       "elapsed_ms": [
         4691.836200654507,
-        4641.700207255781
+        5068.18100810051
       ],
       "requests": [
         67,
-        66
+        67
       ],
       "download_bytes": [
         545360726,
-        536987051
+        545360726
       ]
     },
     {
       "workload": "parquet-random",
       "elapsed_ms": [
         28072.08574283868,
-        26190.940243192017
+        17132.255311124027
       ],
       "requests": [
         322,
-        166
+        92
       ],
       "download_bytes": [
         813755211,
-        1176671016
+        755075926
       ]
     },
     {
       "workload": "parquet-columns",
       "elapsed_ms": [
         8261.899067088962,
-        15166.084436699748
+        6302.548507228494
       ],
       "requests": [
         66,
@@ -361,52 +362,52 @@ code { font-size: .95em; }
       ],
       "download_bytes": [
         303090894,
-        302056544
+        111202907
       ]
     },
     {
       "workload": "parquet-groups",
       "elapsed_ms": [
         2061.1744513735175,
-        880.4172528907657
+        1954.2563166469336
       ],
       "requests": [
         12,
-        5
+        7
       ],
       "download_bytes": [
         92325291,
-        11600019
+        43042296
       ]
     },
     {
       "workload": "pdf-sequential",
       "elapsed_ms": [
-        1298.1249643489718,
-        3749.3351669982076
+        1658.2064209505916,
+        2518.996241502464
       ],
       "requests": [
-        9,
-        17
+        16,
+        16
       ],
       "download_bytes": [
-        67131328,
-        67139527
+        134217728,
+        134217728
       ]
     },
     {
       "workload": "pdf",
       "elapsed_ms": [
-        1234.0752901509404,
-        3656.448890455067
+        1553.1752547249198,
+        1885.5788400396705
       ],
       "requests": [
-        9,
-        17
+        16,
+        4
       ],
       "download_bytes": [
-        67131328,
-        67139527
+        134217728,
+        33554432
       ]
     }
   ]
@@ -418,7 +419,6 @@ const date = document.querySelector("time");
 date.dateTime = report.date;
 date.textContent = new Date(report.date + "T00:00:00").toLocaleDateString("en-GB",
   {day: "numeric", month: "short", year: "numeric"});
-document.getElementById("revision").textContent = report.revision;
 const cases = {
   head: ["TXT", "4 KiB preview"],
   txt: ["TXT", "Sequential scan"],
@@ -436,7 +436,7 @@ const cases = {
   "pdf-sequential": ["PDF", "All pages"],
   pdf: ["PDF", "Page jumps + revisit"]
 };
-const sizes = {TXT: "512 MiB", ZIP64: "512 MiB", MP4: "256 MiB per layout", Parquet: "512 MiB", PDF: "64 MiB"};
+const sizes = {TXT: "512 MiB", ZIP64: "512 MiB", MP4: "256 MiB per layout", Parquet: "512 MiB", PDF: "128 MiB"};
 const metrics = {
   elapsed_ms: {unit: "ms", divisor: 1, digits: 1,
     note: "Time includes opening the file, parsing or decoding, hashing, closing and waiting for background downloads. Process startup and local verification are excluded."},
@@ -475,7 +475,7 @@ function draw() {
       const tr = plot.insertRow();
       tr.className = "group";
       const heading = document.createElement("th");
-      heading.colSpan = 4;
+      heading.colSpan = document.querySelectorAll("thead th").length;
       heading.textContent = file;
       const size = document.createElement("span");
       size.textContent = sizes[file];
@@ -492,7 +492,8 @@ function draw() {
     const chart = tr.insertCell();
     chart.className = "chart";
     chart.setAttribute("aria-hidden", "true");
-    for (const value of row[key]) {
+    const baseline = row[key][0];
+    for (const [index, value] of row[key].entries()) {
       const bar = document.createElement("div");
       bar.className = "bar";
       bar.style.width = (100 * value / divisor / ceiling) + "%";
@@ -501,6 +502,12 @@ function draw() {
       cell.style.setProperty("--width", bar.style.width);
       cell.textContent = number.format(value / divisor);
       cell.title = key === "download_bytes" ? value.toLocaleString("en-US") + " bytes" : cell.textContent + " " + unit;
+      const change = document.createElement("span");
+      change.className = "change";
+      const percent = Math.round(100 * Math.abs(value - baseline) / baseline);
+      const sign = value < baseline && percent > 0 ? "-" : "+";
+      change.textContent = index === 0 ? "(100%)" : `(${sign}${percent}%)`;
+      cell.append(change);
     }
   }
 }
