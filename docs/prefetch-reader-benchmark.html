@@ -59,6 +59,7 @@ tbody tr:hover { background: #f9fbfa; }
 .bar { height: 9px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--blue); }
 .bar + .bar { margin-top: 3px; }
 .note { border-top: 1px solid var(--line); padding: 14px 22px; font-size: 13px; }
+.note:empty { display: none; }
 h2 { font-size: 23px; letter-spacing: -.02em; margin: 32px 0 12px; }
 dl { margin: 0; font-size: 15px; }
 dl div { display: grid; grid-template-columns: 160px 1fr; border-top: 1px solid var(--line); padding: 12px 0; }
@@ -449,7 +450,7 @@ const cases = {
 const sizes = {TXT: "512 MiB", ZIP64: "512 MiB", MP4: "256 MiB per layout", Parquet: "512 MiB", PDF: "128 MiB"};
 const metrics = {
   elapsed_ms: {unit: "ms", divisor: 1, digits: 1,
-    note: "Time includes opening the file, parsing or decoding, hashing, closing and waiting for background downloads. Process startup and local verification are excluded."},
+    note: "Many PDFs fit in the default cache. We chose a 128 MiB PDF to test 6.0 at the cache limit, where 5.1 has an advantage. On the first read, 5.1 can queue the entire file for download, while 6.0 starts with a single block."},
   requests: {unit: "requests", divisor: 1, digits: 0,
     note: "Total requests count every HEAD and GET call made by the reader, including speculative and repeated requests."},
   download_bytes: {unit: "MiB", divisor: 1048576, digits: 2,
@@ -475,7 +476,8 @@ function draw() {
   document.getElementById("scale").textContent =
     document.querySelector('button[aria-pressed="true"]').textContent.trim() + " (" + unit + ") · Median of 3 trials · " + rows.length + " workloads";
   document.getElementById("axis").textContent = "0 – " + ceiling.toLocaleString("en-US") + " " + unit;
-  document.getElementById("note").textContent = note;
+  const showNote = key !== "elapsed_ms" || !format.value || format.value === "PDF";
+  document.getElementById("note").textContent = showNote ? note : "";
   plot.replaceChildren();
   let group;
   for (const row of rows) {

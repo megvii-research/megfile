@@ -1,63 +1,57 @@
 Prefetch reader
 ===============
 
-Automatic read-ahead
-~~~~~~~~~~~~~~~~~~~~
+For S3, HTTP(S), HDFS and WebDAV, start with ``smart_open(path, "rb")``.
+You can tune the four parameters below to speed up reads, reduce unnecessary
+downloads or limit memory use. Change one setting at a time and compare
+elapsed time, request count and bytes downloaded for the same workload.
 
-With ``block_forward=None``, a short preview uses the first block alone.
-Crossing into the next block starts read-ahead. Each subsequent crossing
-doubles the window until it reaches the cache capacity minus one. With
-8 MiB blocks and a 128 MiB cache, a scan can prefetch 1, 2, 4, 8 and
-finally 15 blocks ahead of the current block.
-
-Forward jumps
+block_forward
 ~~~~~~~~~~~~~
 
-A seek inside the forward window preserves its size. Jumping outside resets
-automatic read-ahead to zero and can cancel queued downloads. Completed blocks
-stay available until eviction. The seek itself downloads nothing.
+Controls how many blocks the reader fetches ahead of your current position.
+If you're unsure, omit ``block_forward``. The default works well for most
+workloads.
 
-Two short forward jumps into successive blocks can start read-ahead.
-For example, reading a few bytes at the start of blocks 0, 1 and 2
-allows the reader to prefetch block 3. More such jumps can grow the
-window to four blocks, subject to cache capacity. Read-ahead always
-covers consecutive blocks. Reading blocks 0, 3 and 6 does not schedule
-block 9.
+- ``block_forward=None`` (default) adjusts read-ahead automatically. Use it
+  for video playback with occasional seeks or Parquet queries that read
+  selected columns.
+- ``block_forward=8`` fetches up to eight blocks ahead from the first read.
+  Try a fixed window for full scans over high-latency connections. If you
+  read every page of a 128 MiB PDF like the one in the benchmark, try
+  ``block_forward=15`` to cover all 16 blocks at the default block size.
+  A large window can waste bandwidth if you stop early.
+- ``block_forward=0`` disables read-ahead. Try it for small, scattered reads.
+  On a cache miss, ``read()`` and ``readinto()`` request just the bytes you
+  ask for. If the reads are close together, automatic read-ahead can save
+  requests.
 
-Short scans separated by jumps
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+block_size
+~~~~~~~~~~
 
-A run is a sequence of contiguous reads. A gap of at least one block in
-either direction separates distant runs. The reader keeps the lengths of
-the last three runs with distinct starting blocks. Revisiting one of those
-blocks removes its old entry. A smaller gap starts a new history.
-Empty reads and seeks without a read do not count.
+Sets the size of each block in bytes. For short previews, try reducing
+the default of 8 MiB to 1 MiB (``block_size=1024**2``). Smaller blocks
+reduce unnecessary downloads but can increase the request count for full scans.
 
-After three distant jumps, the reader limits prefetch to the
-blocks the shortest recent run would touch at the new offset. For example,
-if that run was a 16 MiB Parquet row group and the next group starts on
-an 8 MiB boundary, the reader fetches the current block and one more.
-Crossing into the second block uses up the allowance. A continuous scan
-of four blocks (32 MiB here) clears the history, so the window can grow
-again on the next block crossing.
+max_buffer_size
+~~~~~~~~~~~~~~~
 
-Sparse reads
-~~~~~~~~~~~~
+Sets the cache size in bytes. The default is 128 MiB. If you revisit the
+same data, keep the file open and allow enough space for the blocks you
+reuse. With ``block_forward=8``, the current block and eight blocks ahead
+need at least 72 MiB at the default block size.
 
-If the last three runs each covered at most half a block, a read of up to
-a quarter block can use an exact range on a cache miss. For example, four
-4 KiB reads in uncached blocks 14, 1, 47 and 17 fetch the first three
-blocks in full and just 4 KiB from block 17. Subsequent small reads can
-keep using exact ranges while their combined length fits the longest
-recent run. This helps when a query selects a few columns at a time.
+If you only need a file header on S3, try ``max_buffer_size=0`` to disable
+caching and read-ahead. Opening the file then requests only metadata,
+and ``read(4096)`` downloads just the first 4 KiB. By default, opening the
+file downloads the first block.
 
-When buffering resumes in the middle of a block, the private reader can
-fetch just the remaining suffix. The shared reader uses complete blocks
-so other handles can reuse them. Line reads always use a buffer.
+max_workers
+~~~~~~~~~~~
 
-These heuristics apply only to automatic read-ahead. A positive
-``block_forward`` fixes the window size. Setting it to zero disables
-read-ahead and allows direct reads on cache misses.
+Sets the number of download threads for a single reader. By default,
+readers of the same class share eight threads per process. If other
+readers slow down a scan, try ``max_workers=8`` to give it a private pool.
 
 Benchmark
 ~~~~~~~~~
