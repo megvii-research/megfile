@@ -30,6 +30,17 @@ def test_remote_components() -> None:
         _join_transfer_path("target", "../outside", local_source=False)
 
 
+def test_windows_transfer_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Validate remote filenames against Windows rules on every platform."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert _join_transfer_path("target", "dir/report.txt", local_source=False) == (
+        os.path.join("target", "dir", "report.txt")
+    )
+    for name in ("CON", "nul.txt", "a:b", "name.", "space ", r"x\y"):
+        with pytest.raises(ValueError, match="violates local naming rules"):
+            _join_transfer_path("target", f"dir/{name}", local_source=False)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows path rules")
 def test_native_windows_paths() -> None:
     assert FSPath(r"C:\one\two").as_uri() == "file:///C:/one/two"

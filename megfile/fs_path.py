@@ -576,7 +576,7 @@ class FSPath(URIPath):
         if missing_ok and not self.exists():
             return
         if self.is_dir():
-            shutil.rmtree(self.path_without_protocol)  # pyre-ignore[6]
+            shutil.rmtree(self.path_without_protocol)
         else:
             os.remove(self.path_without_protocol)  # pyre-ignore[6]
 
