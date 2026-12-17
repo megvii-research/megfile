@@ -3,7 +3,9 @@ import io
 import os
 
 import pytest
+from pytest_mock import MockerFixture
 
+from megfile.lib.hdfs_prefetch_reader import HdfsPrefetchReader
 from megfile.lib.hdfs_tools import hdfs_api
 from tests.compat import hdfs
 
@@ -475,6 +477,38 @@ def test_hdfs_open(http_mocker):
     with hdfs.hdfs_open("hdfs://root/a/2.txt", "r") as f:
         assert f.read() == "22"
         assert f.name == "hdfs://root/a/2.txt"
+
+
+def test_hdfs_reader_inclusive_ranges(mocker: MockerFixture) -> None:
+    """Cache the partial final block and preserve one-byte direct reads.
+
+    :param mocker: Record HDFS offsets and lengths.
+    """
+    data = bytes(range(19))
+    client = mocker.Mock()
+    client.status.return_value = {"length": len(data)}
+
+    def read(path: str, *, offset: int, length: int) -> io.BytesIO:
+        """Return the bytes requested through the HDFS API."""
+        return io.BytesIO(data[offset : offset + length])
+
+    client.read.side_effect = read
+    with HdfsPrefetchReader(
+        "/file", client=client, block_size=4, max_buffer_size=16
+    ) as f:
+        assert f.read(1) == data[:1]
+        client.read.assert_called_with("/file", offset=0, length=4)
+        client.read.reset_mock()
+        f.seek(16)
+        assert f.read(1) == data[16:17]
+        assert f.read() == data[17:]
+        client.read.assert_called_once_with("/file", offset=16, length=3)
+
+    client.read.reset_mock()
+    with HdfsPrefetchReader("/file", client=client, max_buffer_size=0) as f:
+        f.seek(16)
+        assert f.read(1) == data[16:17]
+        client.read.assert_called_once_with("/file", offset=16, length=1)
 
 
 def test_hdfs_open_pickle(http_mocker):

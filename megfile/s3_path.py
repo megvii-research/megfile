@@ -970,30 +970,24 @@ def s3_prefetch_open(
     max_workers: Optional[int] = None,
     block_size: int = READER_BLOCK_SIZE,
 ) -> S3PrefetchReader:
-    """Open a asynchronous prefetch reader, to support fast sequential
-    read and random read
+    """Open a seekable S3 reader with automatic read-ahead.
 
-    .. note ::
+    By default, opening fetches the first block. For a sequential scan, use
+    :func:`s3_buffered_open` with ``block_forward=8``, for example, to skip gradual
+    growth and use a fixed window on the first read. That opener also accepts
+    ``max_buffer_size``.
 
-        User should make sure that reader / writer are closed correctly
-
-        Supports context manager
-
-        Some parameter setting may perform well: max_workers=10 or 20,
-        block_size=8 or 16 MB, default value None means using global thread pool
-
-    :param s3_url: s3 path
-    :param mode: only support "r" or "rb"
-    :param encoding: encoding is the name of the encoding used to decode or encode
-        the file. This should only be used in text mode.
-    :param errors: errors is an optional string that specifies how encoding and
-        decoding errors are to be handled—this cannot be used in binary mode.
-    :param followlinks: follow symbolic link, default `False`
-    :param max_workers: Max download thread number, `None` by default
-    :param block_size: Max data size downloaded by each thread, in bytes,
-        8MB by default
-    :returns: An opened S3PrefetchReader object
-    :raises: S3FileNotFoundError
+    :param s3_url: S3 URL of the object to read.
+    :param mode: Binary (``rb``) or text (``r``) mode.
+    :param encoding: Text encoding for decoding the object in text mode.
+    :param errors: How to handle decoding errors in text mode.
+    :param followlinks: Follow an S3 symbolic link before opening the object.
+    :param max_workers: Private download thread count. The default ``None``
+        uses the shared thread pool.
+    :param block_size: Size of each download block in bytes (default 8 MiB).
+    :returns: A binary reader or its text wrapper. Close it after use.
+    :raises ValueError: If the mode is unsupported.
+    :raises S3FileNotFoundError: If the object does not exist.
     """
     if mode != "rb":
         raise ValueError("unacceptable mode: %r" % mode)
@@ -1028,31 +1022,34 @@ def s3_share_cache_open(
     cache_key: str = "lru",
     max_workers: Optional[int] = None,
     block_size: int = READER_BLOCK_SIZE,
+    max_buffer_size: int = READER_MAX_BUFFER_SIZE,
+    block_forward: Optional[int] = None,
 ) -> S3ShareCacheReader:
-    """Open a asynchronous prefetch reader, to support fast sequential read and
-    random read
+    """Open an S3 reader that shares cached blocks with other open handles.
 
-    .. note ::
+    Readers in the same thread with the same cache key and byte budget share
+    a cache but keep independent positions. Reuse requires the same client,
+    object URL, ETag and byte range. By default, each open still fetches the
+    first block to determine the object size and version.
 
-        User should make sure that reader / writer are closed correctly
-
-        Supports context manager
-
-        Some parameter setting may perform well: max_workers=10 or 20,
-        block_size=8 or 16 MB, default value None means using global thread pool
-
-    :param s3_url: s3 path
-    :param mode: only support "r" or "rb"
-    :param encoding: encoding is the name of the encoding used to decode or encode
-        the file. This should only be used in text mode.
-    :param errors: errors is an optional string that specifies how encoding and
-        decoding errors are to be handled—this cannot be used in binary mode.
-    :param followlinks: follow symbolic link, default `False`
-    :param max_workers: Max download thread number, None by default
-    :param block_size: Max data size downloaded by each thread, in bytes,
-        8MB by default
-    :returns: An opened S3ShareCacheReader object
-    :raises: S3FileNotFoundError
+    :param s3_url: S3 URL of the object to read.
+    :param mode: Binary (``rb``) or text (``r``) mode.
+    :param encoding: Text encoding for decoding the object in text mode.
+    :param errors: How to handle decoding errors in text mode.
+    :param followlinks: Follow an S3 symbolic link before opening the object.
+    :param max_workers: Private download thread count. The default ``None``
+        uses the shared thread pool.
+    :param block_size: Size of each download block in bytes (default 8 MiB).
+    :param cache_key: Name of the cache group within the current thread.
+    :param max_buffer_size: Shared budget in bytes for cached and in-flight
+        ranges. Zero disables caching and read-ahead.
+    :param block_forward: Read-ahead adjusts automatically by default (``None``).
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
+    :returns: A binary reader or its text wrapper. Close it after use.
+    :raises ValueError: If the mode is unsupported or the window is too large.
+    :raises S3FileNotFoundError: If the object does not exist.
     """
     if mode != "rb":
         raise ValueError("unacceptable mode: %r" % mode)
@@ -1076,6 +1073,8 @@ def s3_share_cache_open(
         max_retries=max_retries,
         max_workers=max_workers,
         block_size=block_size,
+        max_buffer_size=max_buffer_size,
+        block_forward=block_forward,
         profile_name=s3_url._profile_name,
     )
 
@@ -1208,41 +1207,35 @@ def s3_buffered_open(
     cache_path: Optional[str] = None,
     atomic: bool = False,
 ) -> IO:
-    """Open an asynchronous prefetch reader, to support fast sequential read
+    """Open an S3 object for buffered reading or writing.
 
-    .. note ::
+    Read-only handles use range requests and a block cache. By default, opening
+    fetches the first block. Set ``MEGFILE_READER_LAZY_PREFETCH=true`` before
+    importing megfile to fetch only metadata until the first read. Append and
+    update modes use a memory or disk cache instead of the prefetch reader.
 
-        User should make sure that reader / writer are closed correctly
-
-        Supports context manager
-
-        Some parameter setting may perform well: max_workers=10 or 20,
-        default value None means using global thread pool
-
-    :param s3_url: s3 path
-    :param mode: Mode to open file, could be one of "rb", "wb", "ab", "rb+", "wb+"
-        or "ab+"
-    :param encoding: encoding is the name of the encoding used to decode or encode
-        the file. This should only be used in text mode.
-    :param errors: errors is an optional string that specifies how encoding and
-        decoding errors are to be handled—this cannot be used in binary mode.
-    :param followlinks: follow symbolic link, default `False`
-    :param max_workers: Max download / upload thread number, `None` by default,
-        will use global thread pool with 8 threads.
-    :param max_buffer_size: Max cached buffer size in memory, 128MB by default.
-        Set to `0` will disable cache.
-    :param block_forward: How many blocks of data cached from offset position, only for
-        read mode.
-    :param block_size: Size of single block.
-        Each block will be uploaded by single thread.
-    :param limited_seekable: If write-handle supports limited seek
-        (both file head part and tail part can seek block_size).
-        Notes: This parameter are valid only for write-handle.
-        Read-handle support arbitrary seek
-    :param buffered: If you are operating pickle file without .pkl or .pickle extension,
-        please set this to True to avoid the performance issue.
-    :returns: An opened File object
-    :raises: S3FileNotFoundError
+    :param s3_url: S3 URL of the object.
+    :param mode: Read, write, append or update mode, in binary or text form.
+    :param encoding: Text encoding for text mode.
+    :param errors: How to handle encoding or decoding errors in text mode.
+    :param followlinks: Follow an S3 symbolic link before opening the object.
+    :param max_workers: Private transfer thread count, or ``None`` for a shared pool.
+    :param max_buffer_size: Buffer budget in bytes. For reads, the default is
+        128 MiB and zero disables caching and read-ahead.
+    :param block_size: Transfer block size in bytes (default 8 MiB for reads).
+    :param block_forward: Read-ahead adjusts automatically by default (``None``).
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
+    :param share_cache_key: Share cached ranges with readers in the same thread
+        using this key and byte budget. The default ``None`` keeps a private cache.
+    :param buffered: Wrap the handle in an additional Python I/O buffer.
+    :param limited_seekable: Allow writes to seek within the first and last blocks.
+    :param cache_path: Local file for append or update mode. Omit to use memory.
+    :param atomic: Abort pending writes if the context exits with an exception.
+    :returns: A file-like object that can be used as a context manager.
+    :raises ValueError: If the mode is unsupported or the window is too large.
+    :raises S3FileNotFoundError: If a requested input object does not exist.
     """
     if mode not in ("rb", "wb", "ab", "rb+", "wb+", "ab+"):
         raise ValueError("unacceptable mode: %r" % mode)
@@ -1279,11 +1272,14 @@ def s3_buffered_open(
 
     if mode == "rb":
         block_size = block_size or READER_BLOCK_SIZE
+        if max_buffer_size is None:
+            max_buffer_size = READER_MAX_BUFFER_SIZE
         if share_cache_key is not None:
             reader = S3ShareCacheReader(
                 bucket,
                 key,
                 cache_key=share_cache_key,
+                max_buffer_size=max_buffer_size,
                 s3_client=client,
                 max_retries=max_retries,
                 max_workers=max_workers,
@@ -1292,8 +1288,6 @@ def s3_buffered_open(
                 profile_name=s3_url._profile_name,
             )
         else:
-            if max_buffer_size is None:
-                max_buffer_size = READER_MAX_BUFFER_SIZE
             reader = S3PrefetchReader(
                 bucket,
                 key,
@@ -2768,6 +2762,26 @@ class S3Path(URIPath):
         s3_open_func: Callable = s3_open,
         **kwargs,
     ) -> IO:
+        """Open this object with the selected S3 opener.
+
+        The default :func:`s3_buffered_open` uses a seekable prefetch reader in
+        read-only mode. Custom openers receive only the options they accept.
+
+        :param mode: File mode, such as ``r`` for text or ``rb`` for bytes.
+        :param encoding: Text encoding for text mode.
+        :param errors: Error handling policy for text mode.
+        :param s3_open_func: Function that opens the S3 object.
+        :param block_size: Size of each download block in bytes.
+        :param max_buffer_size: Read cache budget in bytes. Zero disables caching
+            and read-ahead.
+        :param max_workers: Download threads, or ``None`` for a shared pool.
+        :param block_forward: Read-ahead adjusts automatically by default (``None``).
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
+        :param share_cache_key: Optional cache group for readers in the same thread.
+        :returns: The file-like object returned by the opener.
+        """
         return s3_open_func(
             self,
             mode,

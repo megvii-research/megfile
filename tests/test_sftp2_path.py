@@ -468,27 +468,36 @@ def test_sftp2_raw_file_other_methods():
     raw_file.close()
 
 
-def test_sftp2_raw_file_write_mode():
-    """Test Sftp2RawFile in write mode"""
+@pytest.mark.parametrize(
+    "data", [b"test data", bytearray(b"test data"), memoryview(b"_test data")[1:]]
+)
+def test_sftp2_raw_file_write_mode(data: bytes | bytearray | memoryview) -> None:
+    """Pass bytes to the SSH2 handle for each supported buffer.
+
+    :param data: Buffer passed to the raw file.
+    """
 
     class MockHandle:
-        def __init__(self):
+        def __init__(self) -> None:
             self.data = b""
 
-        def write(self, data):
+        def write(self, data: bytes) -> tuple[int, int]:
+            assert isinstance(data, bytes)
             self.data += data
             return 0, len(data)
 
-        def close(self):
+        def close(self) -> None:
             pass
 
-    raw_file = Sftp2RawFile(MockHandle(), "/path", "w")
+    handle = MockHandle()
+    raw_file = Sftp2RawFile(handle, "/path", "w")
 
     assert raw_file.readable() is False
     assert raw_file.writable() is True
 
-    bytes_written = raw_file.write(b"test data")
+    bytes_written = raw_file.write(data)
     assert bytes_written == 9
+    assert handle.data == b"test data"
 
     raw_file.close()
 

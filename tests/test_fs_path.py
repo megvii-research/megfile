@@ -111,8 +111,13 @@ def test_copy_creates_parents(
     assert target.read_bytes() == b"contents"
 
 
-def test_copy(fs: FakeFilesystem) -> None:
-    """Copy from an open file descriptor into a new directory."""
+@pytest.mark.parametrize("destination", ["nested/test2", "file://nested/test2"])
+def test_copy(fs: FakeFilesystem, destination: str) -> None:
+    """Copy from an open file descriptor into a new directory.
+
+    :param fs: Isolated file system.
+    :param destination: Native path or relative file URI.
+    """
     with open("test", "wb") as f:
         f.write(b"test")
 
@@ -121,10 +126,25 @@ def test_copy(fs: FakeFilesystem) -> None:
 
     with open("test", "rb") as f:
         file_descriptor = f.fileno()
-        FSPath(file_descriptor).copy("nested/test2", callback=callback)
+        FSPath(file_descriptor).copy(destination, callback=callback)
 
     with open("nested/test2", "r") as f:
         assert f.read() == "test"
+
+
+def test_atomic_open_file_descriptor(tmp_path: Path) -> None:
+    """Allow reads on a descriptor but reject atomic writes.
+
+    :param tmp_path: Directory for the source file.
+    """
+    path = tmp_path / "source"
+    path.write_bytes(b"test")
+    with path.open("rb") as source:
+        fd_path = FSPath(source.fileno())
+        with fd_path.open("rb", atomic=True, closefd=False) as reader:
+            assert reader.read() == b"test"
+        with pytest.raises(TypeError, match="atomic is not supported"):
+            fd_path.open("wb", atomic=True, closefd=False)
 
 
 def test_sync(fs):

@@ -604,24 +604,27 @@ class HdfsPath(URIPath):
         atomic: bool = False,
         **kwargs,
     ) -> IO:
-        """
-        Open a file on the specified path.
+        """Open an HDFS file for reading, writing or appending.
 
-        :param mode: Mode to open the file. Supports 'r', 'rb', 'w', 'wb', 'a', 'ab'.
-        :param buffering: Optional integer used to set the buffering policy.
-        :param encoding: Name of the encoding used to decode or encode the file.
-                        Should only be used in text mode.
-        :param errors: Optional string specifying how encoding and decoding errors are
-                    to be handled. Cannot be used in binary mode.
-        :param max_workers: Max download thread number, `None` by default,
-            will use global thread pool with 8 threads.
-        :param max_buffer_size: Max cached buffer size in memory, 128MB by default.
-            Set to `0` will disable cache.
-        :param block_forward: Number of blocks of data for reader cached from the
-            offset position.
-        :param block_size: Size of a single block for reader, default is 8MB.
-        :returns: A file-like object.
-        :raises ValueError: If an unacceptable mode is provided.
+        Read-only handles use a seekable prefetch reader. The block cache and
+        download thread settings apply only to reads.
+
+        :param mode: Read, write or append mode, in binary or text form.
+        :param encoding: Text encoding for text mode.
+        :param errors: Error handling policy for text mode.
+        :param max_workers: Private download thread count. The default ``None``
+            uses the shared thread pool.
+        :param block_size: Size of each download block in bytes (default 8 MiB).
+        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).
+            Zero disables caching and read-ahead.
+        :param block_forward: Read-ahead adjusts automatically by default (``None``).
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
+        :param buffering: Buffer size passed to the HDFS client for writes.
+        :param atomic: Unsupported on HDFS. Enabling it logs a warning.
+        :returns: A file-like object in the requested mode.
+        :raises ValueError: If the mode is unsupported or the window is too large.
         """
         if "+" in mode:
             raise ValueError("unacceptable mode: %r" % mode)

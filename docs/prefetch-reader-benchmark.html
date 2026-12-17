@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prefetch reader benchmark · megfile 5.1 and 6.0</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #172f2a; --muted: #50655f; --line: #dce5e1;
+  --blue: #526ea7; --green: #08755d;
+  font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #f5f8f6;
+}
+* { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+main { width: min(1040px, 92%); margin: auto; padding-bottom: 64px; }
+header, .brand, .controls, .metrics, button, .number-key { display: flex; align-items: center; }
+header, .controls { justify-content: space-between; }
+header { border-bottom: 1px solid #cedbd5; padding: 20px 0; font-size: 14px; }
+.brand { font-weight: 750; font-size: 19px; gap: 8px; letter-spacing: -.5px; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.brand svg { color: var(--green); width: 25px; height: 25px; }
+time { color: var(--muted); }
+h1 { font-size: clamp(28px, 4vw, 43px); letter-spacing: -.04em; line-height: 1.2; margin: 30px 0 9px; }
+p, li { color: var(--muted); }
+.intro { margin-bottom: 24px; text-wrap: balance; }
+.panel { background: #fff; border: 1px solid #cddbd4; border-radius: 12px; }
+.toolbar { background: white; border-radius: 12px 12px 0 0; position: sticky; top: 0; z-index: 2; }
+.controls { padding: 16px 20px; gap: 16px; flex-wrap: wrap; }
+.metrics { padding: 4px; border-radius: 9px; background: #edf3f0; gap: 2px; }
+button, select { font: 600 14px/1.4 system-ui, sans-serif; color: #3c5750; cursor: pointer;
+  border-radius: 6px; min-height: 38px; }
+button { padding: 7px 15px; gap: 8px; border: 0; background: transparent; justify-content: center; }
+button[aria-pressed="true"] { color: white; background: #155d4e; }
+button:hover:not([aria-pressed="true"]) { background: #deebe5; }
+:focus-visible { outline: 3px solid #c97924; outline-offset: 3px; }
+select { padding: 6px 12px; background: white; border: 1px solid #b9cbc3; }
+.rule { font-size: 13px; color: var(--muted); padding: 0 22px 14px; }
+table { border-spacing: 0; table-layout: fixed; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 11px 7px; border-top: 1px solid var(--line); }
+th:first-child { padding-left: 22px; width: 24%; }
+th:last-child, td:last-child { padding-right: 16px; }
+th.num { width: 16%; }
+th.num:last-child { width: 18%; }
+thead th { position: sticky; top: var(--toolbar-height, 0); background: #fff; color: var(--muted); font-size: 13px; font-weight: 600; }
+.number-key { justify-content: flex-end; gap: 7px; }
+.number-key::before { content: ""; border-radius: 2px; height: 10px; width: 10px; background: var(--blue); }
+th:nth-child(4) .number-key::before, .bar:nth-child(2) { background: var(--green); }
+.group th { font-size: 13px; font-weight: 750; color: #28473e; background: #eef4f1; padding-block: 7px; }
+.group span { margin-left: 10px; font-weight: 400; color: #526c63; }
+tbody th { font-weight: 550; }
+td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.change { color: var(--muted); margin-left: 3px; font-size: .86em; }
+td:nth-child(3) { color: #385286; }
+td:nth-child(4) { color: #07634f; }
+tbody tr:hover { background: #f9fbfa; }
+.chart { padding-block: 8px; background: repeating-linear-gradient(to right, #edf1ef 0 1px, transparent 1px 25%) content-box; }
+.bar { height: 9px; min-width: 1px; border-radius: 0 3px 3px 0; background: var(--blue); }
+.bar + .bar { margin-top: 3px; }
+.note { border-top: 1px solid var(--line); padding: 14px 22px; font-size: 13px; }
+.note:empty { display: none; }
+h2 { font-size: 23px; letter-spacing: -.02em; margin: 32px 0 12px; }
+dl { margin: 0; font-size: 15px; }
+dl div { display: grid; grid-template-columns: 160px 1fr; border-top: 1px solid var(--line); padding: 12px 0; }
+dt { font-weight: 650; }
+dd { margin: 0; color: var(--muted); }
+code { font-size: .95em; }
+.embedded { background: transparent; }
+.embedded main { width: 100%; padding: 0; }
+.embedded header, .embedded h1, .embedded #method { display: none; }
+@media (max-width: 960px) {
+  .controls { padding: 12px; }
+  button { padding: 6px 10px; }
+  th.num { width: 18%; }
+  th.num:last-child { width: 20%; }
+  .rule, .note { padding-inline: 12px; }
+  th, td { padding: 9px 6px; }
+  th:first-child { padding-left: 12px; }
+  th:last-child, td:last-child { padding-right: 12px; }
+}
+@media (max-width: 800px) {
+  main { width: 94%; }
+  header { padding: 14px 0; font-size: 12px; }
+  h1 { margin-top: 20px; }
+  .intro { font-size: 14px; margin-bottom: 16px; }
+  .controls { gap: 10px; }
+  .metrics { width: 100%; }
+  button { flex: 1; padding: 6px 2px; min-height: 46px; font-size: 12px; }
+  button svg { display: none; }
+  .rule, select, .note { font-size: 12px; }
+  select { width: 100%; }
+  table, thead th { font-size: 12px; }
+  th:first-child { width: 28%; padding-left: 8px; }
+  th.num { width: 20%; }
+  th.num:last-child { width: 22%; }
+  th, td { padding: 8px 3px; }
+  th:last-child, td:last-child { padding-right: 8px; }
+  dl div { display: block; }
+  dd { margin-top: 4px; }
+}
+@media (max-width: 540px) {
+  .brand { font-size: 16px; gap: 4px; }
+  .chart, #axis { display: none; }
+  th:first-child { width: 40%; }
+  th.num, th.num:last-child { width: 30%; }
+  td:not(.chart)::after { display: block; content: ""; width: var(--width); min-width: 1px;
+    height: 3px; border-radius: 2px; margin-top: 3px; background: currentColor; }
+  .change { display: block; margin-left: 0; font-size: .92em; }
+}
+@media screen and (max-height: 540px) {
+  .toolbar { position: static; }
+  thead, thead th { top: 0; }
+}
+@media print {
+  .controls { display: none; }
+  main { width: 100%; }
+  thead th, .toolbar { position: static; }
+  tr, dl div { break-inside: avoid; }
+  * { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7 12 2l10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+    megfile
+  </div>
+  <time></time>
+</header>
+<h1>Prefetch reader benchmark</h1>
+<p class="intro">megfile 5.1 and 6.0 on MinIO &nbsp;·&nbsp; 20 ms added delay &nbsp;·&nbsp; 10 Gbit/s aggregate cap</p>
+<section class="panel" aria-label="Comparison by workload">
+  <div class="toolbar">
+  <div class="controls">
+    <div class="metrics" role="group" aria-label="Metric">
+      <button type="button" data-key="elapsed_ms" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M10 2h4M12 5V2m0 7v4l3 2m3-8 2-2"/></svg>
+        Total time
+      </button>
+      <button type="button" data-key="requests" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4l4-4m-4 4 4 4"/></svg>
+        Total requests
+      </button>
+      <button type="button" data-key="download_bytes" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+        Data downloaded
+      </button>
+    </div>
+    <select aria-label="File format" id="format">
+      <option value="">All formats</option>
+      <option>TXT</option><option>ZIP64</option><option>MP4</option>
+      <option>Parquet</option><option>PDF</option>
+    </select>
+  </div>
+  <div class="rule" id="comparison"><span role="status" id="scale"></span> · Change vs. 5.1 (100%)</div>
+  </div>
+  <table aria-describedby="comparison note">
+    <thead><tr>
+      <th scope="col" id="workload">Workload</th>
+      <th scope="col" id="axis">Comparison</th>
+      <th scope="col" class="num"><span class="number-key">5.1</span></th>
+      <th scope="col" class="num"><span class="number-key">6.0</span></th>
+    </tr></thead>
+    <tbody id="plot"></tbody>
+  </table>
+  <p class="note" id="note"></p>
+  <noscript>Enable JavaScript to display the measurements.</noscript>
+</section>
+<section id="method">
+<h2>Methodology</h2>
+<dl>
+  <div><dt>Readers</dt><dd>megfile 5.1.0 (<code>58e8401</code>) and 6.0 (current source tree) both use <code>smart_open</code> with 8 MiB blocks, automatic read-ahead, a 128 MiB cache and eight workers.</dd></div>
+  <div><dt>Sequential reads</dt><dd>5.1 starts with a full window. In 6.0, the first read uses one block. As a scan crosses block boundaries, the reader prefetches 1, 2, 4, 8 and finally 15 blocks ahead.</dd></div>
+  <div><dt>Seeks in 6.0</dt><dd>A seek outside the window resets read-ahead. Short jumps into successive blocks can grow the window to four blocks. After three distant jumps, the shortest recent run limits read-ahead. If each run covered at most 4 MiB, small reads can request exact byte ranges on cache misses. Scanning 32 MiB continuously restores normal window growth.</dd></div>
+  <div><dt>Network</dt><dd>MinIO ran in a dedicated container. Its outbound interface added 20 ms of delay and limited all connections together to 10 Gbit/s. This is the configured limit. Actual throughput depends on the host and the workload.</dd></div>
+  <div><dt>Sampling</dt><dd>15 workloads × 2 readers × 3 trials. Each trial ran in a fresh process and matched its local SHA-256 reference. Each metric shows the median of three trials. The PDF trials alternated readers. Other workloads were measured in separate runs with matching files, access order and network settings. Host load can affect timings.</dd></div>
+  <div><dt>TXT</dt><dd>Preview the first 4 KiB, scan to EOF in 256 KiB chunks, or read 32 fixed 4 KiB pages from different blocks.</dd></div>
+  <div><dt>ZIP64</dt><dd>Read all 100,000 uncompressed images in archive order, or read 32 fixed images by name and revisit the first. Each case opens the archive once.</dd></div>
+  <div><dt>MP4</dt><dd>Use two copies of the same 45-second video with the index before or after the media data. Decode all frames, or decode the first frame and then eight frames at each of 80%, 10% and 60% of the duration.</dd></div>
+  <div><dt>Parquet</dt><dd>Read all 16 columns from 32 row groups in order or in a fixed permutation. Projection reads the first and last columns. Filtering uses footer statistics to read those two columns only in groups 0 and 31. PyArrow pre-buffering and threaded reads are disabled.</dd></div>
+  <div><dt>PDF</dt><dd>Use pypdf 6.1.1 with <code>strict=True</code> to extract text from all 64 pages in order, or visit pages 1, 48, 7 and 48 on one open document. The 128 MiB sample groups page dictionaries in the first block and stores the cross-reference table at the end. This lets the parser skip unrelated page content during jumps.</dd></div>
+</dl>
+</section>
+</main>
+<script type="application/json" id="measurements">
+{
+  "date": "2026-12-15",
+  "rows": [
+    {
+      "workload": "head",
+      "elapsed_ms": [
+        1500.3680177032948,
+        567.297606728971
+      ],
+      "requests": [
+        16,
+        1
+      ],
+      "download_bytes": [
+        134217728,
+        8388608
+      ]
+    },
+    {
+      "workload": "txt",
+      "elapsed_ms": [
+        4209.889273159206,
+        4418.997855857015
+      ],
+      "requests": [
+        64,
+        64
+      ],
+      "download_bytes": [
+        536870912,
+        536870912
+      ]
+    },
+    {
+      "workload": "txt-random",
+      "elapsed_ms": [
+        7728.820728138089,
+        2461.1827060580254
+      ],
+      "requests": [
+        59,
+        32
+      ],
+      "download_bytes": [
+        402698240,
+        33669120
+      ]
+    },
+    {
+      "workload": "zip-sequential",
+      "elapsed_ms": [
+        5639.113558456302,
+        6641.693788580596
+      ],
+      "requests": [
+        65,
+        65
+      ],
+      "download_bytes": [
+        544917892,
+        544917892
+      ]
+    },
+    {
+      "workload": "zip-random",
+      "elapsed_ms": [
+        8910.776741802692,
+        5135.376664809883
+      ],
+      "requests": [
+        62,
+        76
+      ],
+      "download_bytes": [
+        394120282,
+        58671434
+      ]
+    },
+    {
+      "workload": "mp4-faststart-sequential",
+      "elapsed_ms": [
+        10790.866036899388,
+        10752.944909967482
+      ],
+      "requests": [
+        32,
+        32
+      ],
+      "download_bytes": [
+        268364883,
+        268364883
+      ]
+    },
+    {
+      "workload": "mp4-faststart",
+      "elapsed_ms": [
+        2733.5640536621213,
+        2485.1577235385776
+      ],
+      "requests": [
+        26,
+        6
+      ],
+      "download_bytes": [
+        218103808,
+        50331648
+      ]
+    },
+    {
+      "workload": "mp4-tail-sequential",
+      "elapsed_ms": [
+        12018.351809121668,
+        11611.535476520658
+      ],
+      "requests": [
+        34,
+        33
+      ],
+      "download_bytes": [
+        285071526,
+        276682918
+      ]
+    },
+    {
+      "workload": "mp4-tail",
+      "elapsed_ms": [
+        2681.4265167340636,
+        2673.3670802786946
+      ],
+      "requests": [
+        27,
+        12
+      ],
+      "download_bytes": [
+        226421843,
+        43251513
+      ]
+    },
+    {
+      "workload": "parquet-all",
+      "elapsed_ms": [
+        4691.836200654507,
+        5068.18100810051
+      ],
+      "requests": [
+        67,
+        67
+      ],
+      "download_bytes": [
+        545360726,
+        545360726
+      ]
+    },
+    {
+      "workload": "parquet-random",
+      "elapsed_ms": [
+        28072.08574283868,
+        17132.255311124027
+      ],
+      "requests": [
+        322,
+        92
+      ],
+      "download_bytes": [
+        813755211,
+        755075926
+      ]
+    },
+    {
+      "workload": "parquet-columns",
+      "elapsed_ms": [
+        8261.899067088962,
+        6302.548507228494
+      ],
+      "requests": [
+        66,
+        65
+      ],
+      "download_bytes": [
+        303090894,
+        111202907
+      ]
+    },
+    {
+      "workload": "parquet-groups",
+      "elapsed_ms": [
+        2061.1744513735175,
+        1954.2563166469336
+      ],
+      "requests": [
+        12,
+        7
+      ],
+      "download_bytes": [
+        92325291,
+        43042296
+      ]
+    },
+    {
+      "workload": "pdf-sequential",
+      "elapsed_ms": [
+        1658.2064209505916,
+        2518.996241502464
+      ],
+      "requests": [
+        16,
+        16
+      ],
+      "download_bytes": [
+        134217728,
+        134217728
+      ]
+    },
+    {
+      "workload": "pdf",
+      "elapsed_ms": [
+        1553.1752547249198,
+        1885.5788400396705
+      ],
+      "requests": [
+        16,
+        4
+      ],
+      "download_bytes": [
+        134217728,
+        33554432
+      ]
+    }
+  ]
+}
+</script>
+<script>
+if (location.hash === "#embed" && window.parent !== window) {
+  document.documentElement.classList.add("embedded");
+  // Keep the guide's scroll area in sync with filters and narrow layouts.
+  new ResizeObserver(([entry]) => {
+    parent.postMessage({prefetchReportHeight: Math.ceil(entry.contentRect.height)}, "*");
+  }).observe(document.querySelector("main"));
+}
+const report = JSON.parse(document.getElementById("measurements").textContent);
+const date = document.querySelector("time");
+date.dateTime = report.date;
+date.textContent = new Date(report.date + "T00:00:00").toLocaleDateString("en-GB",
+  {day: "numeric", month: "short", year: "numeric"});
+const cases = {
+  head: ["TXT", "4 KiB preview"],
+  txt: ["TXT", "Sequential scan"],
+  "txt-random": ["TXT", "Random reads"],
+  "zip-sequential": ["ZIP64", "All images"],
+  "zip-random": ["ZIP64", "Random images + revisit"],
+  "mp4-faststart-sequential": ["MP4", "Head index · Playback"],
+  "mp4-faststart": ["MP4", "Head index · Seeks"],
+  "mp4-tail-sequential": ["MP4", "Tail index · Playback"],
+  "mp4-tail": ["MP4", "Tail index · Seeks"],
+  "parquet-all": ["Parquet", "Full scan"],
+  "parquet-random": ["Parquet", "Shuffled row groups"],
+  "parquet-columns": ["Parquet", "Column projection"],
+  "parquet-groups": ["Parquet", "Row-group filtering"],
+  "pdf-sequential": ["PDF", "All pages"],
+  pdf: ["PDF", "Page jumps + revisit"]
+};
+const sizes = {TXT: "512 MiB", ZIP64: "512 MiB", MP4: "256 MiB per layout", Parquet: "512 MiB", PDF: "128 MiB"};
+const metrics = {
+  elapsed_ms: {unit: "ms", divisor: 1, digits: 1,
+    note: "Many PDFs fit in the default cache. We chose a 128 MiB PDF to test 6.0 at the cache limit, where 5.1 has an advantage. On the first read, 5.1 can queue the entire file for download, while 6.0 starts with a single block."},
+  requests: {unit: "requests", divisor: 1, digits: 0,
+    note: "Total requests count every HEAD and GET call made by the reader, including speculative and repeated requests."},
+  download_bytes: {unit: "MiB", divisor: 1048576, digits: 2,
+    note: "Downloaded data counts bytes read from GET response bodies, including repeated and unused bytes. One MiB equals 1,048,576 bytes."}
+};
+const format = document.getElementById("format");
+const buttons = document.querySelectorAll("[data-key]");
+const toolbar = document.querySelector(".toolbar");
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--toolbar-height", toolbar.offsetHeight + "px");
+}).observe(toolbar);
+const plot = document.getElementById("plot");
+let key = "elapsed_ms";
+
+function draw() {
+  const {unit, divisor, digits, note} = metrics[key];
+  const rows = report.rows.filter(row => !format.value || cases[row.workload][0] === format.value);
+  const maximum = Math.max(...rows.flatMap(row => row[key])) / divisor;
+  const step = 10 ** Math.floor(Math.log10(maximum)) / 2;
+  const ceiling = Math.ceil(maximum / step) * step;
+  const number = new Intl.NumberFormat("en-US", {minimumFractionDigits: digits, maximumFractionDigits: digits});
+  for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.key === key));
+  document.getElementById("scale").textContent =
+    document.querySelector('button[aria-pressed="true"]').textContent.trim() + " (" + unit + ") · Median of 3 trials · " + rows.length + " workloads";
+  document.getElementById("axis").textContent = "0 – " + ceiling.toLocaleString("en-US") + " " + unit;
+  const showNote = key !== "elapsed_ms" || !format.value || format.value === "PDF";
+  document.getElementById("note").textContent = showNote ? note : "";
+  plot.replaceChildren();
+  let group;
+  for (const row of rows) {
+    const [file, name] = cases[row.workload];
+    if (group !== file) {
+      group = file;
+      const tr = plot.insertRow();
+      tr.className = "group";
+      const heading = document.createElement("th");
+      heading.colSpan = document.querySelectorAll("thead th").length;
+      heading.textContent = file;
+      const size = document.createElement("span");
+      size.textContent = sizes[file];
+      heading.append(size);
+      tr.append(heading);
+    }
+    const tr = plot.insertRow();
+    tr.dataset.workload = row.workload;
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = name;
+    label.title = row.workload;
+    tr.append(label);
+    const chart = tr.insertCell();
+    chart.className = "chart";
+    chart.setAttribute("aria-hidden", "true");
+    const baseline = row[key][0];
+    for (const [index, value] of row[key].entries()) {
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      bar.style.width = (100 * value / divisor / ceiling) + "%";
+      chart.append(bar);
+      const cell = tr.insertCell();
+      cell.style.setProperty("--width", bar.style.width);
+      cell.textContent = number.format(value / divisor);
+      cell.title = key === "download_bytes" ? value.toLocaleString("en-US") + " bytes" : cell.textContent + " " + unit;
+      const change = document.createElement("span");
+      change.className = "change";
+      const percent = Math.round(100 * Math.abs(value - baseline) / baseline);
+      const sign = value < baseline && percent > 0 ? "-" : "+";
+      change.textContent = index === 0 ? "(100%)" : `(${sign}${percent}%)`;
+      cell.append(change);
+    }
+  }
+}
+for (const button of buttons) {
+  button.addEventListener("click", () => { key = button.dataset.key; draw(); });
+}
+format.addEventListener("change", () => {
+  const panel = document.querySelector(".panel");
+  if (panel.getBoundingClientRect().top < 0) panel.scrollIntoView();
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

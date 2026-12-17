@@ -55,8 +55,10 @@ class FakeSFTP2Client:
     def lstat(self, path):
         return FakeSFTP2Stat(os.lstat(path))
 
-    def symlink(self, source, dest):
+    def symlink(self, source: str, dest: str) -> int:
+        """Return the SSH2 success code after creating a symbolic link."""
         os.symlink(source, dest)
+        return 0
 
     def setstat(self, path, stat):
         if stat.permissions != 0:
@@ -578,13 +580,15 @@ def test_sftp2_getmd5(sftp2_mocker):
     assert sftp2.sftp2_getmd5("sftp2://username@host/A") == fs_getmd5("/A")
 
 
-def test_sftp2_symlink(sftp2_mocker):
+def test_sftp2_symlink(sftp2_mocker: FakeSFTP2Client) -> None:
+    """Check that creating a symlink does not expose the SSH2 status code."""
     sftp2.sftp2_makedirs("sftp2://username@host/A")
     with sftp2.sftp2_open("sftp2://username@host/A/1.json", "w") as f:
         f.write("1.json")
-    sftp2.sftp2_symlink(
+    result = sftp2.sftp2_symlink(
         "sftp2://username@host/A/1.json", "sftp2://username@host/A/1.json.lnk"
     )
+    assert result is None
     assert sftp2.sftp2_islink("sftp2://username@host/A/1.json.lnk") is True
     assert sftp2.sftp2_islink("sftp2://username@host/A/1.json") is False
 
