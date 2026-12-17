@@ -333,7 +333,7 @@ class Sftp2RawFile(io.RawIOBase):
             n = self.readinto(buffer)
             return bytes(buffer[:n])
 
-    def write(self, data: bytes | bytearray | memoryview) -> int:  # pyre-ignore[14]
+    def write(self, data: bytes | bytearray | memoryview) -> int:
         """Write a bytes-like object to the remote file.
 
         :param data: Buffer containing the bytes to write.

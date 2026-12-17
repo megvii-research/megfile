@@ -944,10 +944,12 @@ class URIPathParents(Sequence):
             self.prefix = ""
             self.parts = parts
 
-    def __len__(self):
+    def __len__(self) -> int:
+        """Count ancestors up to the root, including a drive-less Windows root."""
         if (
             (self.prefix == "" or "://" in self.prefix)
             and len(self.parts) > 0
+            and self.parts[0] != self.path_ops.sep
             and not self.path_ops.isabs(self.parts[0])
         ):
             return len(self.parts)

@@ -1,3 +1,4 @@
+import ntpath
 import os
 import sys
 from collections import defaultdict
@@ -425,7 +426,11 @@ def _join_transfer_path(
                 and (
                     any(c in '<>:"/\\|?*' or ord(c) < 32 for c in part)
                     or part.endswith((" ", "."))
-                    or PureWindowsPath(part).is_reserved()
+                    or (
+                        ntpath.isreserved(part)  # pytype: disable=module-attr
+                        if sys.version_info >= (3, 13)
+                        else PureWindowsPath(part).is_reserved()
+                    )
                 )
             ):
                 raise ValueError(

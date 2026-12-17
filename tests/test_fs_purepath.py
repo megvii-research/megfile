@@ -2,6 +2,7 @@ import os
 import pathlib
 
 import pytest
+from pyfakefs.fake_filesystem import FakeFilesystem, OSType
 
 from megfile.fs_path import FSPath
 from megfile.lib.compat import fspath
@@ -152,6 +153,13 @@ def test_parents():
         FSPath("/foo"),
         FSPath("/"),
     )
+
+
+def test_windows_root_parents(fs: FakeFilesystem) -> None:
+    """Stop at the Windows root even when the drive is omitted."""
+    fs.os = OSType.WINDOWS
+    assert tuple(FSPath(r"\foo").parents) == (FSPath("\\"),)
+    assert not FSPath("\\").parents
 
 
 def test_parent():
