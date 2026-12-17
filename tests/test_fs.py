@@ -37,8 +37,10 @@ def test_is_fs():
     assert fs.is_fs(1) is True
 
 
-def test_fs_isabs(filesystem):
-    assert fs.fs_isabs("/") is True
+def test_fs_isabs() -> None:
+    """Follow the platform's rules for paths without a drive letter."""
+    assert fs.fs_isabs(os.path.abspath("/")) is True
+    assert fs.fs_isabs("/") is os.path.isabs("/")
     assert fs.fs_isabs("test/1") is False
 
 
