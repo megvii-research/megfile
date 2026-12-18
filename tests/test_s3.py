@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import logging
 import os
@@ -15,8 +16,11 @@ from unittest.mock import patch
 import boto3
 import botocore
 import pytest
+from botocore.awsrequest import AWSResponse
+from botocore.client import BaseClient
 from mock import patch
 from moto import mock_aws
+from pytest_mock import MockerFixture
 
 from megfile import s3_path, smart
 from megfile.config import (
@@ -283,6 +287,37 @@ def test_retry(s3_empty_client, mocker):
         s3.s3_exists("s3://bucket")
     assert error.value.__cause__.__cause__ is read_error
     assert sleep.call_count == s3_path.max_retries - 1
+
+
+def test_delete_objects_retry_checksum(
+    s3_empty_client: BaseClient, mocker: MockerFixture
+) -> None:
+    """Retry a throttled batch delete with a checksum of the serialized XML."""
+    client = _patch_make_request(s3_empty_client)
+    client.create_bucket(Bucket="bucket")
+    objects = [{"Key": "a & b"}, {"Key": "nested/file"}]
+    for obj in objects:
+        client.put_object(Bucket="bucket", **obj, Body=b"data")
+
+    mocker.patch.object(time, "sleep")
+    url = "https://bucket.s3.amazonaws.com/?delete"
+    request = mocker.patch.object(
+        client._endpoint,
+        "make_request",
+        wraps=client._endpoint.make_request,
+        side_effect=[
+            (AWSResponse(url, 503, {}, None), {"Error": {"Code": "SlowDown"}}),
+            mocker.DEFAULT,
+        ],
+    )
+
+    result = client.delete_objects(Bucket="bucket", Delete={"Objects": objects})
+
+    assert result["Deleted"] == objects
+    assert request.call_count == 2
+    retry = request.call_args.args[1]
+    digest = base64.b64encode(hashlib.md5(retry["body"]).digest()).decode()
+    assert retry["headers"]["Content-MD5"] == digest
 
 
 def test_get_s3_client(mocker):
