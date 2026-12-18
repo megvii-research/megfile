@@ -1,7 +1,8 @@
 import pytest
+from botocore.client import BaseClient
 from moto import mock_aws
 
-from megfile.s3_path import _s3_fast_list_objects_recursive
+from megfile.s3_path import S3Path, _s3_fast_list_objects_recursive
 from tests.s3_utils import make_moto_s3_client
 
 
@@ -304,44 +305,24 @@ def test_fast_list_strategy_2d_top_level_files_not_lost(s3_empty_client):
     assert sorted(keys) == sorted(files)
 
 
-def test_fast_list_strategy_2d_top_level_files_over_1000(s3_empty_client):
-    """
-    Critical bug test: Strategy 2d with >1000 top-level files
+def test_fast_scan_paginated_files_and_prefixes(
+    s3_empty_client: BaseClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Include both files and subdirectories from later delimiter pages exactly once."""
+    monkeypatch.setattr("megfile.s3_path.S3_FAST_LIST", True)
+    # The first 1000 keys must share one subdirectory to trigger prefix discovery.
+    files = [f"prefix/a/{i:04d}" for i in range(1000)]
+    files.extend(f"prefix/report{i:04d}" for i in range(1001))
+    files.append("prefix/z/last")
+    create_files(s3_empty_client, "test-bucket", files)
 
-    When there are more than 1000 files at the top level AND many subdirs,
-    the first_resp only contains first 1000 files. We must use get_all_subdirs
-    responses to capture ALL top-level files, not just first_resp.
-    """
-    bucket = "test-bucket"
-    files = []
+    paths = list(S3Path("s3://test-bucket/prefix/").scan())
 
-    # Create 1500 top-level files (exceeds max_keys=1000)
-    for i in range(1500):
-        files.append(f"prefix/top_file{i:04d}.txt")
-
-    # Create 10 subdirs with 100 files each
-    for subdir_num in range(10):
-        for file_num in range(100):
-            files.append(f"prefix/subdir{subdir_num}/file{file_num:04d}.txt")
-
-    create_files(s3_empty_client, bucket, files)
-
-    results = list(_s3_fast_list_objects_recursive(s3_empty_client, bucket, "prefix/"))
-    keys = collect_all_keys(results)
-
-    # All 2500 files must be present
-    assert len(keys) == len(files), (
-        f"Expected {len(files)} files, but got {len(keys)}. "
-        f"Missing files: {set(files) - set(keys)}"
+    assert sorted(paths) == sorted(f"s3://test-bucket/{key}" for key in files)
+    assert any(
+        call.kwargs.get("Delimiter") == "/" and "ContinuationToken" in call.kwargs
+        for call in s3_empty_client.list_objects_v2.call_args_list
     )
-
-    # Specifically check that files beyond first 1000 are not lost
-    for i in range(1000, 1500):
-        assert f"prefix/top_file{i:04d}.txt" in keys, (
-            f"Top-level file top_file{i:04d}.txt (beyond first 1000) is missing!"
-        )
-
-    assert sorted(keys) == sorted(files)
 
 
 def test_fast_list_strategy_2d_mixed_top_and_subdir_files(s3_empty_client):

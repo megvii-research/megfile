@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Dict, Iterator, List
 
 import pytest
+from pyfakefs.fake_filesystem import FakeFilesystem
+from pytest_mock import MockerFixture
 from webdav3.exceptions import (
     RemoteResourceNotFound,
     ResponseErrorCode,
@@ -13,7 +15,7 @@ from webdav3.exceptions import (
 
 from megfile import smart_copy
 from megfile.errors import SameFileError
-from megfile.webdav_path import _patch_execute_request
+from megfile.webdav_path import WebdavPath, _patch_execute_request
 from tests.compat import webdav
 
 from .test_http import FakeResponse  # noqa: F401
@@ -144,13 +146,10 @@ class FakeWebdavClient:
 
 
 @pytest.fixture
-def webdav_mocker(fs, mocker):
-    """Mock WebDAV client to use local filesystem"""
+def webdav_mocker(fs: FakeFilesystem, mocker: MockerFixture) -> FakeWebdavClient:
+    """Give each test its own WebDAV client outside the thread-local cache."""
 
     client = FakeWebdavClient()
-
-    def fake_get_webdav_client(hostname, username=None, password=None, token=None):
-        return client
 
     def fake_webdav_stat(client, path: str) -> Dict:
         return client.info(path)
@@ -164,9 +163,7 @@ def webdav_mocker(fs, mocker):
     def fake_webdav_download_from(client, buff, path: str) -> Dict:
         return client.download_from(buff, path)
 
-    mocker.patch(
-        "megfile.webdav_path._get_webdav_client", side_effect=fake_get_webdav_client
-    )
+    mocker.patch("megfile.webdav_path.get_webdav_client", return_value=client)
     mocker.patch("megfile.webdav_path._webdav_stat", side_effect=fake_webdav_stat)
     mocker.patch("megfile.webdav_path._webdav_scan", side_effect=fake_webdav_scan)
     mocker.patch(
@@ -176,7 +173,7 @@ def webdav_mocker(fs, mocker):
         "megfile.lib.webdav_memory_handler._webdav_download_from",
         side_effect=fake_webdav_download_from,
     )
-    yield client
+    return client
 
 
 def test_is_webdav():
@@ -806,16 +803,42 @@ def test_webdav_path_join():
     )
 
 
-def test_webdav_rename_different_backend(webdav_mocker):
-    """Test rename between different WebDAV hosts falls back to copy"""
-    webdav.webdav_makedirs("webdav://host/A")
-    with webdav.webdav_open("webdav://host/A/file.txt", "w") as f:
-        f.write("content")
+def test_webdav_rename_different_backend(
+    webdav_mocker: FakeWebdavClient, mocker: MockerFixture
+) -> None:
+    """Merge a remote tree into an existing directory without a server-side MOVE."""
+    move = mocker.spy(webdav_mocker, "move")
+    src = WebdavPath("webdav://source/inbox")
+    dst = WebdavPath("webdav://backup/archive")
+    (src / "nested" / "file").write_bytes(b"\x00\xff")
+    (src / "empty").touch()
+    (dst / "existing").write_bytes(b"keep")
 
-    # Rename to the same backend should work with move
-    webdav.webdav_makedirs("webdav://host/B")
-    webdav.webdav_rename("webdav://host/A/file.txt", "webdav://host/B/file.txt")
-    assert webdav.webdav_exists("webdav://host/B/file.txt") is True
+    assert src.rename(dst) == dst
+
+    move.assert_not_called()
+    assert not src.exists()
+    assert (dst / "nested" / "file").read_bytes() == b"\x00\xff"
+    assert (dst / "empty").read_bytes() == b""
+    assert (dst / "existing").read_bytes() == b"keep"
+
+
+def test_webdav_rename_destination_denied(
+    webdav_mocker: FakeWebdavClient, mocker: MockerFixture
+) -> None:
+    """Keep the source when the destination denies directory creation."""
+    src = WebdavPath("webdav://source/inbox/file")
+    dst = WebdavPath("webdav://backup/archive/file")
+    src.write_bytes(b"original")
+    error = ResponseErrorCode("http://backup/archive", 403, b"Forbidden")
+    mocker.patch.object(webdav_mocker, "mkdir", side_effect=error)
+
+    with pytest.raises(ResponseErrorCode) as exc:
+        src.rename(dst)
+
+    assert exc.value.code == 403
+    assert src.read_bytes() == b"original"
+    assert not dst.exists()
 
 
 def test_webdav_copy_same_backend(webdav_mocker):

@@ -1,8 +1,11 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
+from botocore.client import BaseClient
 from click.testing import CliRunner
+from pytest_mock import MockerFixture
 
 from megfile.cli import (
     _sftp_prompt_host_key,
@@ -10,8 +13,10 @@ from megfile.cli import (
     alias,
     cat,
     cli,
+    completion,
     config,
     cp,
+    edit,
     env,
     hdfs,
     head,
@@ -163,6 +168,30 @@ def test_cat(runner, testdir):
 
     assert result.exit_code == 0
     assert result.output == "hello"
+
+
+def test_edit_remote_file(
+    runner: CliRunner, s3_empty_client: BaseClient, mocker: MockerFixture
+) -> None:
+    """Pass a local copy to the editor, upload the edits and remove the cache."""
+    obj = {"Bucket": "bucket", "Key": "my notes.txt"}
+    s3_empty_client.put_object(**obj, Body=b"draft")
+
+    def update_file(args: list[str]) -> None:
+        """Simulate an editor that waits for the user to save the file."""
+        assert args[:-1] == ["my editor", "--wait"]
+        path = Path(args[-1])
+        assert path.read_bytes() == b"draft"
+        path.write_bytes(b"final")
+
+    editor = mocker.patch("megfile.cli.subprocess.check_call", side_effect=update_file)
+    result = runner.invoke(
+        edit, ["--editor", '"my editor" --wait', "s3://bucket/my notes.txt"]
+    )
+
+    assert result.exit_code == 0, result.exception
+    assert s3_empty_client.get_object(**obj)["Body"].read() == b"final"
+    assert not Path(editor.call_args.args[0][-1]).exists()
 
 
 def test_mv(runner, testdir, s3_empty_client):
@@ -726,6 +755,52 @@ def test_config_env(tmpdir, runner):
     config = CaseSensitiveConfigParser()
     config.read(str(tmpdir / "config"))
     assert config["env"]["A"] == "B"
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_completion_preserves_shell_config(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell: str
+) -> None:
+    """Install completion twice without overwriting or duplicating startup lines."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "bin" / "megfile")])
+    rc = tmp_path / f".{shell}rc"
+    rc.write_text("export LANG=C")
+
+    for _ in range(2):
+        result = runner.invoke(completion, [shell])
+        assert result.exit_code == 0, result.exception
+
+    assert rc.read_text().splitlines() == [
+        "export LANG=C",
+        f'eval "$(_MEGFILE_COMPLETE={shell}_source megfile)"',
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["", "file://"])
+def test_path_completion(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    """Keep the typed URI prefix and append a slash only to directories."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.txt").touch()
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "other").touch()
+    result = runner.invoke(
+        cli,
+        prog_name="megfile",
+        env={
+            "_MEGFILE_COMPLETE": "bash_complete",
+            "COMP_WORDS": f"megfile ls {prefix}rep",
+            "COMP_CWORD": "2",
+        },
+    )
+    assert result.exit_code == 0, result.exception
+    assert sorted(result.output.splitlines()) == [
+        f"plain,{prefix}report.txt",
+        f"plain,{prefix}reports/",
+    ]
 
 
 def test_sftp_env(mocker):

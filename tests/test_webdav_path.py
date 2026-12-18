@@ -2,19 +2,142 @@ import io
 import os
 
 import pytest
+from pytest_mock import MockerFixture
+from requests_mock import Mocker
+from webdav3.exceptions import ResponseErrorCode
 
 from megfile.errors import SameFileError
+from megfile.utils.mutex import ThreadLocal
 from megfile.webdav_path import (
     WEBDAV_PASSWORD,
     WEBDAV_TOKEN,
     WEBDAV_TOKEN_COMMAND,
     WEBDAV_USERNAME,
     WebdavPath,
+    get_webdav_client,
     provide_connect_info,
 )
 from tests.compat import webdav
 
 from .test_webdav import FakeWebdavClient, webdav_mocker  # noqa: F401
+
+
+@pytest.fixture
+def webdav_http(requests_mock: Mocker, monkeypatch: pytest.MonkeyPatch) -> Mocker:
+    """Exercise the WebDAV client with isolated credentials and HTTP responses."""
+    monkeypatch.setattr("megfile.webdav_path.thread_local", ThreadLocal())
+    for key in (WEBDAV_USERNAME, WEBDAV_PASSWORD, WEBDAV_TOKEN, WEBDAV_TOKEN_COMMAND):
+        monkeypatch.delenv(key, raising=False)
+    return requests_mock
+
+
+def test_webdav_token_refresh(
+    webdav_http: Mocker, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    """Refresh a stale token on 401 without looping if the new token fails."""
+    monkeypatch.setenv(WEBDAV_TOKEN_COMMAND, 'token-tool "team drive"')
+    command = mocker.patch(
+        "megfile.webdav_path.subprocess.check_output", side_effect=[b"old\n", b"new\n"]
+    )
+    clock = mocker.patch("megfile.webdav_path.time")
+    mocker.patch("megfile.errors.time.sleep")
+    downloads = webdav_http.get(
+        "https://dav.test/file",
+        [
+            {"content": b"first"},
+            {"status_code": 401},
+            {"content": b"second"},
+            {"status_code": 401},
+        ],
+    )
+    client = get_webdav_client("https://dav.test")
+    clock.time.return_value = 100
+    assert client.execute_request("download", "/file").content == b"first"
+    clock.time.return_value = 110
+    assert client.execute_request("download", "/file").content == b"second"
+    with pytest.raises(ResponseErrorCode) as exc:
+        client.execute_request("download", "/file")
+
+    assert exc.value.code == 401
+    assert command.call_args_list == [mocker.call(["token-tool", "team drive"])] * 2
+    assert [r.headers["Authorization"] for r in downloads.request_history] == [
+        "Bearer old",
+        "Bearer old",
+        "Bearer new",
+        "Bearer new",
+    ]
+
+
+def test_webdav_range_read(webdav_http: Mocker) -> None:
+    """Seek from EOF and fetch just the requested bytes using the known size."""
+    url = "http://dav.test/report.bin"
+    info = webdav_http.register_uri(
+        "PROPFIND",
+        url,
+        status_code=207,
+        text="""<multistatus xmlns="DAV:"><response>
+            <href>/report.bin</href><propstat><prop>
+            <resourcetype/><getcontentlength>100</getcontentlength>
+            </prop></propstat></response></multistatus>""",
+    )
+    webdav_http.get(url, headers={"Accept-Ranges": "bytes"})
+    partial = webdav_http.get(
+        url, request_headers={"Range": "bytes=96-99"}, status_code=206, content=b"tail"
+    )
+
+    with WebdavPath("webdav://dav.test/report.bin").open(
+        "rb", max_buffer_size=0
+    ) as stream:
+        stream.seek(-4, os.SEEK_END)
+        assert stream.read(10) == b"tail"
+        assert stream.read(1) == b""
+
+    assert info.call_count == 1
+    assert partial.call_count == 1
+
+
+def test_webdav_recursive_listing(webdav_http: Mocker) -> None:
+    """Exclude the directory itself and keep metadata for nested matches."""
+    webdav_http.register_uri(
+        "PROPFIND",
+        "http://dav.test/reports/",
+        request_headers={"Depth": "infinity"},
+        status_code=207,
+        text="""<multistatus xmlns="DAV:">
+            <response><href>/reports/</href><propstat><prop>
+                <resourcetype><collection/></resourcetype>
+            </prop></propstat></response>
+            <response><href>/reports/2026/</href><propstat><prop>
+                <resourcetype><collection/></resourcetype>
+            </prop></propstat></response>
+            <response><href>/reports/2026/data.csv</href><propstat><prop>
+                <resourcetype/><getcontentlength>42</getcontentlength>
+            </prop></propstat></response>
+        </multistatus>""",
+    )
+    root = WebdavPath("webdav://dav.test/reports")
+    entries = root.glob_stat("**/*")
+    assert sorted((e.path, e.is_dir(), e.stat.size) for e in entries) == [
+        ("webdav://dav.test/reports/2026", True, 0),
+        ("webdav://dav.test/reports/2026/data.csv", False, 42),
+    ]
+
+
+def test_webdav_glob_missing_and_denied(webdav_http: Mocker) -> None:
+    """Treat a missing directory as an empty glob but propagate access errors."""
+    root = WebdavPath("webdav://dav.test/reports")
+    webdav_http.register_uri(
+        "PROPFIND",
+        "http://dav.test/reports/",
+        [{"status_code": 404}, {"status_code": 404}, {"status_code": 403}],
+    )
+
+    assert root.rglob("*.csv") == []
+    with pytest.raises(FileNotFoundError):
+        root.glob("**/*.csv", missing_ok=False)
+    with pytest.raises(ResponseErrorCode) as exc:
+        root.rglob("*.csv")
+    assert exc.value.code == 403
 
 
 def test_provide_connect_info(fs, mocker):
