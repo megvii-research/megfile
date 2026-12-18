@@ -1,3 +1,21 @@
+## 6.0.0 - 2026.12.18
+- **breaking change**
+    - Drop support for Python 3.10. The minimum supported version is now Python 3.11.
+- feat
+    - Add support for Python 3.15.
+    - Add [Windows support](https://megvii-research.github.io/megfile/windows.html) for drive paths, UNC shares and `file://` URIs. Remote paths continue to use `/` as the separator.
+    - Add `max_buffer_size` and `block_forward` to `s3_share_cache_open()` to control the shared cache size and read-ahead.
+- perf
+    - With the default `block_forward=None`, S3, HTTP(S), HDFS and WebDAV readers now start with one block and gradually increase read-ahead during sequential scans. For small, scattered reads, they can fetch just the requested bytes. See the [prefetch reader guide and benchmarks](https://megvii-research.github.io/megfile/prefetch-reader-guide.html).
+- fix
+    - Keep independent file positions for S3 readers sharing a cache and prevent reuse of cached data across different clients, object versions or byte ranges.
+    - Validate S3 range responses and fall back to `HEAD` if the initial range is invalid.
+    - Prevent `s3_cached_open()` from overwriting an object with incomplete data if opening the cache fails.
+    - Fix HDFS range reads that fetched the entire file at offset zero or skipped the last byte at other offsets.
+    - When downloading a directory, `smart_sync()` now raises `ValueError` if a relative path contains an empty component, `.` or `..`. On Windows, it also rejects invalid or reserved filenames.
+    - Preserve local files and directories when renaming them to the same path or changing only the case of their names.
+    - Fix `relative_to()` treating a partial directory name as an ancestor.
+
 ## 5.1.1 - 2026.12.14
 - fix
     - Fix a bug that caused S3 `glob_stat()` and `walk()` to silently return empty results when listing objects failed due to permission errors, throttling, or server errors. Missing buckets still return empty results.
