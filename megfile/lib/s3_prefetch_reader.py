@@ -1,6 +1,9 @@
 from concurrent.futures import Future
+from contextlib import closing
 from io import BytesIO
 from typing import Optional
+
+from botocore.client import BaseClient
 
 from megfile.config import (
     READER_BLOCK_SIZE,
@@ -24,15 +27,27 @@ __all__ = [
 
 
 class S3PrefetchReader(BasePrefetchReader):
-    """
-    Reader to fast read the s3 content.
+    """Read S3 objects using ranged GETs and a bounded block cache.
 
-    This will divide the file content into equalparts of block_size size,
-    and will use LRU to cache at most blocks in max_buffer_size memory.
+    By default, opening the object fetches the first block and records its
+    ETag. Opening uses HEAD if lazy prefetch is enabled, caching is disabled,
+    or the initial range is invalid.
+    A later GET with a different ETag raises ``S3FileChangedError``.
 
-    open(), seek() and read() will trigger prefetch read.
-    The prefetch will cached block_forward blocks of data from offset position
-    (the position after reading if the called function is read).
+    :param bucket: S3 bucket name.
+    :param key: Object key within the bucket.
+    :param s3_client: Client for metadata and range requests.
+    :param block_size: Size of each block in bytes.
+    :param max_buffer_size: Cache budget in bytes. Zero disables caching
+        and read-ahead.
+    :param block_forward: Read-ahead adjusts automatically by default (``None``).
+        If you know you will read sequentially, pass a positive integer such as
+        ``block_forward=8`` to skip gradual growth and use a fixed window from
+        the first read. Set ``0`` to disable read-ahead.
+    :param max_workers: Private download thread count. The default ``None``
+        uses the shared thread pool.
+    :param profile_name: Optional profile name included in the file URL.
+    :param max_retries: Retry limit for transient request failures.
     """
 
     def __init__(
@@ -40,14 +55,15 @@ class S3PrefetchReader(BasePrefetchReader):
         bucket: str,
         key: str,
         *,
-        s3_client,
+        s3_client: BaseClient,
         block_size: int = READER_BLOCK_SIZE,
         max_buffer_size: int = READER_MAX_BUFFER_SIZE,
         block_forward: Optional[int] = None,
         max_retries: int = S3_MAX_RETRY_TIMES,
         max_workers: Optional[int] = None,
         profile_name: Optional[str] = None,
-    ):
+    ) -> None:
+        """Initialize the reader at byte zero using the supplied connection settings."""
         self._bucket = bucket
         self._key = key
         self._client = s3_client
@@ -62,52 +78,92 @@ class S3PrefetchReader(BasePrefetchReader):
             max_workers=max_workers,
         )
 
-    def _get_content_size_from_remote(self):
-        if self._block_capacity <= 0 or READER_LAZY_PREFETCH:
+    def _head_size(self) -> int:
+        """Return the object length and record its ETag without reading the body."""
+        with raise_s3_error(self.name):
             response = self._client.head_object(Bucket=self._bucket, Key=self._key)
-            self._content_etag = response.get("ETag")
-            return int(response["ContentLength"])
+        self._content_etag = response.get("ETag")
+        return int(response["ContentLength"])
 
+    def _get_content_size_from_remote(self) -> int:
+        """Return the object length and remember the ETag for later range reads."""
+        if self._block_capacity <= 0 or READER_LAZY_PREFETCH:
+            return self._head_size()
         try:
-            start, end = 0, self._block_size - 1
-            first_index_response = self._fetch_response(start=start, end=end)
-            if "ContentRange" in first_index_response:
-                content_size = int(first_index_response["ContentRange"].split("/")[-1])
-            else:
-                # usually when read a file only have one block
-                content_size = int(first_index_response["ContentLength"])
+            response = self._fetch_response(start=0, end=self._block_size - 1)
         except S3InvalidRangeError:
-            # usually when read a empty file
-            # can use minio test empty file: https://hub.docker.com/r/minio/minio
-            first_index_response = self._fetch_response()
-            content_size = int(first_index_response["ContentLength"])
+            # Empty objects have no valid range. For nonempty objects, let
+            # the first read request the bytes it needs.
+            return self._head_size()
 
+        self._content_etag = response.get("ETag")
         first_future = Future()
-        first_future.set_result(first_index_response["Body"])
+        first_future.set_result(response["Body"])
         self._insert_futures(index=0, future=first_future)
-        self._content_etag = first_index_response.get("ETag")
-        return content_size
+        if "ContentRange" in response:
+            return int(response["ContentRange"].split("/")[-1])
+        return int(response["ContentLength"])
 
     @property
     def name(self) -> str:
+        """Return the S3 URL, including the profile name when configured."""
         return "s3%s://%s/%s" % (
             f"+{self._profile_name}" if self._profile_name else "",
             self._bucket,
             self._key,
         )
 
+    def _validate_range(self, response: dict, start: int, end: int) -> None:
+        """Check the response headers before reading a requested range.
+
+        :param response: S3 GET response.
+        :param start: First requested byte.
+        :param end: Last requested byte, inclusive.
+        :raises S3InvalidRangeError: If the returned range is inconsistent.
+        """
+        header = response.get("ContentRange")
+        if header:
+            interval, _, total = header.partition("/")
+            if total.isdigit():
+                end = min(end, int(total) - 1)
+            if interval.lower() != f"bytes {start}-{end}":
+                raise S3InvalidRangeError(
+                    f"Expected bytes={start}-{end} for {self.name!r}, got {header!r}"
+                )
+        size = end - start + 1
+        length = response.get("ContentLength")
+        if length is not None and (length > size or (header and length < size)):
+            raise S3InvalidRangeError(
+                f"Unexpected ContentLength {length} for bytes={start}-{end} "
+                f"of {self.name!r}"
+            )
+
     def _fetch_response(
         self, start: Optional[int] = None, end: Optional[int] = None
     ) -> dict:
-        def fetch_response() -> dict:
-            if start is None or end is None:
-                return self._client.get_object(Bucket=self._bucket, Key=self._key)
+        """Fetch a range and verify its version before exposing its bytes.
 
-            range_str = f"bytes={start}-{end}"
-            response = self._client.get_object(
-                Bucket=self._bucket, Key=self._key, Range=range_str
-            )
-            response["Body"] = BytesIO(response["Body"].read())
+        :param start: First byte, inclusive.
+        :param end: Last byte, inclusive.
+        :raises S3FileChangedError: The response identifies a different object version.
+        :raises S3InvalidRangeError: The server returned a different byte range.
+        """
+
+        def fetch_response() -> dict:
+            params = {"Bucket": self._bucket, "Key": self._key}
+            if start is not None and end is not None:
+                params["Range"] = f"bytes={start}-{end}"
+            response = self._client.get_object(**params)
+            with closing(response["Body"]) as body:
+                etag = response.get("ETag")
+                if self._content_etag and etag and etag != self._content_etag:
+                    raise S3FileChangedError(
+                        "File changed: %r, etag before: %s, after: %s"
+                        % (self.name, self._content_etag, etag)
+                    )
+                if start is not None and end is not None:
+                    self._validate_range(response, start, end)
+                response["Body"] = BytesIO(body.read())
             return response
 
         fetch_response = patch_method(
@@ -116,16 +172,3 @@ class S3PrefetchReader(BasePrefetchReader):
 
         with raise_s3_error(self.name):
             return fetch_response()
-
-    def _fetch_buffer(self, index: int) -> BytesIO:
-        start = index * self._block_size
-        end = min((index + 1) * self._block_size - 1, self._content_size - 1)
-        response = self._fetch_response(start=start, end=end)
-        etag = response.get("ETag", None)
-        if self._content_etag and etag and etag != self._content_etag:
-            raise S3FileChangedError(
-                "File changed: %r, etag before: %s, after: %s"
-                % (self.name, self._content_etag, etag)
-            )
-
-        return response["Body"]

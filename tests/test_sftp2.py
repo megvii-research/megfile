@@ -1,12 +1,16 @@
 import io
 import os
+import shlex
 import shutil
 import stat
 import subprocess
 from typing import List
 
 import pytest
+from pyfakefs.fake_filesystem import FakeFilesystem, OSType
+from pytest_mock import MockerFixture
 
+from megfile.sftp2_path import Sftp2Path
 from tests.compat import sftp2
 
 
@@ -54,8 +58,10 @@ class FakeSFTP2Client:
     def lstat(self, path):
         return FakeSFTP2Stat(os.lstat(path))
 
-    def symlink(self, source, dest):
+    def symlink(self, source: str, dest: str) -> int:
+        """Return the SSH2 success code after creating a symbolic link."""
         os.symlink(source, dest)
+        return 0
 
     def setstat(self, path, stat):
         if stat.permissions != 0:
@@ -234,18 +240,22 @@ def _fake_exec_command(
     )
 
 
-@pytest.fixture
-def sftp2_mocker(fs, mocker):
+def _mock_sftp2_client(fs: FakeFilesystem, mocker: MockerFixture) -> FakeSFTP2Client:
+    """Serve the mock SFTP filesystem using Unix path and permission rules."""
+    fs.os = OSType.LINUX
     client = FakeSFTP2Client()
-    session = FakeSSH2Session()
     mocker.patch("megfile.sftp2_path.get_sftp2_client", return_value=client)
-    mocker.patch("megfile.sftp2_path.get_ssh2_session", return_value=session)
+    return client
 
-    # Mock _exec_command to simulate server-side operations but force fallback
+
+@pytest.fixture
+def sftp2_mocker(fs: FakeFilesystem, mocker: MockerFixture) -> FakeSFTP2Client:
+    """Run successful server-side commands on the fake filesystem."""
+    mocker.patch("megfile.sftp2_path.get_ssh2_session", return_value=FakeSSH2Session())
     mocker.patch(
         "megfile.sftp2_path.Sftp2Path._exec_command", side_effect=_fake_exec_command
     )
-    yield client
+    return _mock_sftp2_client(fs, mocker)
 
 
 def test_is_sftp2():
@@ -575,13 +585,15 @@ def test_sftp2_getmd5(sftp2_mocker):
     assert sftp2.sftp2_getmd5("sftp2://username@host/A") == fs_getmd5("/A")
 
 
-def test_sftp2_symlink(sftp2_mocker):
+def test_sftp2_symlink(sftp2_mocker: FakeSFTP2Client) -> None:
+    """Check that creating a symlink does not expose the SSH2 status code."""
     sftp2.sftp2_makedirs("sftp2://username@host/A")
     with sftp2.sftp2_open("sftp2://username@host/A/1.json", "w") as f:
         f.write("1.json")
-    sftp2.sftp2_symlink(
+    result = sftp2.sftp2_symlink(
         "sftp2://username@host/A/1.json", "sftp2://username@host/A/1.json.lnk"
     )
+    assert result is None
     assert sftp2.sftp2_islink("sftp2://username@host/A/1.json.lnk") is True
     assert sftp2.sftp2_islink("sftp2://username@host/A/1.json") is False
 
@@ -639,6 +651,32 @@ def test_sftp2_copy(sftp2_mocker):
         sftp2.sftp2_stat("sftp2://username@host/A/1.json").size
         == sftp2.sftp2_stat("sftp2://username@host/A2/1.json.bak").size
     )
+
+
+def test_sftp2_copy_command_failure(fs: FakeFilesystem, mocker: MockerFixture) -> None:
+    """Quote remote filenames and report the complete error without progress."""
+    _mock_sftp2_client(fs, mocker)
+    session = mocker.patch("megfile.sftp2_path.get_ssh2_session").return_value
+    channel = session.open_session.return_value
+    channel.read.return_value = (0, b"")
+    channel.read_stderr.side_effect = [(11, b"Permission "), (6, b"denied")]
+    channel.eof.side_effect = [False, True]
+    channel.get_exit_status.return_value = 1
+    src = Sftp2Path("sftp2://host/Jan's report")
+    dst = Sftp2Path("sftp2://host/backup & logs")
+    src.write_bytes(b"data")
+    progress = []
+
+    with pytest.raises(OSError, match="Permission denied"):
+        src.copy(dst, callback=progress.append)
+
+    assert shlex.split(channel.execute.call_args.args[0]) == [
+        "cp",
+        "/Jan's report",
+        "/backup & logs",
+    ]
+    channel.close.assert_called_once_with()
+    assert not progress
 
 
 def test_sftp2_concat(sftp2_mocker):
@@ -729,20 +767,43 @@ def test_sftp2_sync(sftp2_mocker):
     )
 
 
-def test_sftp2_rename_different_backend(sftp2_mocker):
-    """Test rename between different backends falls back to copy"""
-    sftp2.sftp2_makedirs("sftp2://username@host/A")
-    sftp2.sftp2_makedirs("sftp2://username@host/B")
-    with sftp2.sftp2_open("sftp2://username@host/A/test", "w") as f:
-        f.write("test content")
+def test_sftp2_sync_single_file_across_hosts(sftp2_mocker: FakeSFTP2Client) -> None:
+    """Respect overwrite and freshness checks unless the caller forces a sync."""
+    src = Sftp2Path("sftp2://source/report")
+    dst = Sftp2Path("sftp2://backup/reports/latest")
+    src.write_bytes(b"new")
+    src.utime(100, 100)
+    dst.write_bytes(b"old")
+    dst.utime(50, 50)
 
-    # When renaming between different backends, it should copy and delete
-    # This is simulated by the mock, but tests the code path
-    sftp2.sftp2_rename(
-        "sftp2://username@host/A/test", "sftp2://username@host/B/test", overwrite=True
-    )
-    assert sftp2.sftp2_exists("sftp2://username@host/B/test") is True
-    assert sftp2.sftp2_exists("sftp2://username@host/A/test") is False
+    src.sync(dst, overwrite=False)
+    assert dst.read_bytes() == b"old"
+
+    dst.utime(200, 200)
+    src.sync(dst)
+    assert dst.read_bytes() == b"old"
+
+    src.sync(dst, force=True)
+    assert dst.read_bytes() == b"new"
+    assert dst.getmtime() == src.getmtime()
+    assert src.read_bytes() == b"new"
+
+
+def test_sftp2_rename_different_backend(sftp2_mocker: FakeSFTP2Client) -> None:
+    """Move a tree across hosts only when recursive moves are allowed."""
+    src = Sftp2Path("sftp2://alice@source/inbox")
+    dst = Sftp2Path("sftp2://alice@backup/archive")
+    (src / "report").write_bytes(b"summary")
+    (src / "data" / "report").write_bytes(b"\x00\xff")
+
+    with pytest.raises(IsADirectoryError):
+        src.rename(dst, recursive=False)
+    assert not dst.exists()
+
+    assert src.rename(dst) == dst
+    assert not src.exists()
+    assert (dst / "report").read_bytes() == b"summary"
+    assert (dst / "data" / "report").read_bytes() == b"\x00\xff"
 
 
 def test_sftp2_rename_error(sftp2_mocker):
@@ -865,21 +926,20 @@ def test_sftp2_utime(sftp2_mocker):
     assert stat.st_mtime == 2000
 
 
-def test_sftp2_rename_cross_backend(sftp2_mocker):
-    """Test rename when moving to different path falls back to copy"""
-    from megfile.sftp2_path import Sftp2Path
+def test_sftp2_rename_preserves_source_on_conflict(
+    sftp2_mocker: FakeSFTP2Client,
+) -> None:
+    """Keep both sides intact if a remote directory blocks a file move."""
+    src = Sftp2Path("sftp2://source/input")
+    dst = Sftp2Path("sftp2://backup/output")
+    src.write_bytes(b"new")
+    (dst / "existing").write_bytes(b"old")
 
-    sftp2.sftp2_makedirs("sftp2://username@host/src")
-    sftp2.sftp2_makedirs("sftp2://username@host/dst")  # Create destination dir
-    with sftp2.sftp2_open("sftp2://username@host/src/file.txt", "w") as f:
-        f.write("content")
+    with pytest.raises(IsADirectoryError):
+        src.rename(dst)
 
-    # Rename file to different location (same backend)
-    Sftp2Path("sftp2://username@host/src/file.txt").rename(
-        "sftp2://username@host/dst/file.txt", overwrite=True
-    )
-
-    assert sftp2.sftp2_exists("sftp2://username@host/dst/file.txt") is True
+    assert src.read_bytes() == b"new"
+    assert (dst / "existing").read_bytes() == b"old"
 
 
 def test_sftp2_rename_directory(sftp2_mocker):

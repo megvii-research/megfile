@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -8,7 +9,7 @@ import time
 from functools import cached_property
 from logging import getLogger as get_logger
 from typing import IO, BinaryIO, Callable, Iterable, Iterator, List, Optional, Tuple
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import dateutil.parser
 from webdav3.client import Client as WebdavClient
@@ -95,10 +96,10 @@ def _make_stat(info: dict) -> StatResult:
 
 def _make_entry(info: dict, root_relative: str, root_absolute: str) -> FileEntry:
     path = info.get("path", "").rstrip("/")
-    name = os.path.basename(path)
+    name = posixpath.basename(path)
     return FileEntry(
         name,
-        os.path.join(root_absolute, os.path.relpath(path, root_relative)),
+        posixpath.join(root_absolute, posixpath.relpath(path, root_relative)),
         _make_stat(info),
     )
 
@@ -329,7 +330,7 @@ class WebdavPath(URIPath):
     @cached_property
     def parts(self) -> Tuple[str, ...]:
         """A tuple giving access to the path's various components"""
-        parts = [urlunsplit(self._urlsplit_parts._replace(path=""))]
+        parts = [self._urlsplit_parts._replace(path="").geturl()]
         path = self._urlsplit_parts.path.lstrip("/")
         if path != "":
             parts.extend(path.split("/"))
@@ -343,8 +344,11 @@ class WebdavPath(URIPath):
             password=self._urlsplit_parts.password,
         )
 
-    def _generate_path_object(self, webdav_path: str):
-        """Generate a new WebdavPath object with the given path"""
+    def _generate_path_object(self, webdav_path: str) -> "WebdavPath":
+        """Return a path on the same WebDAV server.
+
+        :param webdav_path: Remote path before URL encoding.
+        """
         # Ensure path starts with /
         if not webdav_path.startswith("/"):
             webdav_path = "/" + webdav_path
@@ -352,7 +356,7 @@ class WebdavPath(URIPath):
         new_parts = self._urlsplit_parts._replace(
             scheme=self._webdav_scheme, path=quote(webdav_path, safe="/")
         )
-        return self.from_path(urlunsplit(new_parts))  # pyre-ignore[6]
+        return self.from_path(new_parts.geturl())
 
     def exists(self, followlinks: bool = False) -> bool:
         """
@@ -844,13 +848,26 @@ class WebdavPath(URIPath):
         atomic: bool = False,
         **kwargs,
     ) -> IO:
-        """Open a file on the path.
+        """Open a WebDAV file for reading or writing.
 
-        :param mode: Mode to open file
-        :param buffering: buffering policy
-        :param encoding: encoding for text mode
-        :param errors: error handling for text mode
-        :returns: File-Like object
+        Read-only handles use a seekable prefetch reader when the server
+        supports byte ranges. Other requests use an in-memory file handler.
+
+        :param mode: File mode, such as ``rb`` for binary reads.
+        :param encoding: Text encoding for text mode.
+        :param errors: Error handling policy for text mode.
+        :param max_workers: Private download thread count. The default ``None``
+            uses the shared thread pool.
+        :param block_size: Size of each download block in bytes (default 8 MiB).
+        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).
+            Zero disables caching and read-ahead.
+        :param block_forward: Read-ahead adjusts automatically by default (``None``).
+            If you know you will read sequentially, pass a positive integer such as
+            ``block_forward=8`` to skip gradual growth and use a fixed window from
+            the first read. Set ``0`` to disable read-ahead.
+        :param atomic: Abort pending writes if the context exits with an exception.
+        :returns: A file-like object in the requested mode.
+        :raises ValueError: If the mode is unsupported or the window is too large.
         """
         stat = self._stat_or_none()
 

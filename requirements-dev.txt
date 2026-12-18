@@ -15,8 +15,7 @@ mock
 requests_mock
 
 # doc
-Sphinx;python_version < "3.10"
-Sphinx ~= 7.3.7;python_version >= "3.10"
+Sphinx ~= 7.3.7
 m2r2
 sphinx-rtd-theme ~= 2.0
 sphinxcontrib-jquery
@@ -29,7 +28,7 @@ black  # for E501
 
 # static check
 msgspec >= 0.19.0; python_version >= "3.13"
-git+https://github.com/Instagram/LibCST.git@73b17d8449034b520e7128c8a4bd100674d1e78c; python_version >= "3.14"
+libcst >= 1.9.0; python_version >= "3.14"
 pytype
 pyre-check ~= 0.9.22
 bandit

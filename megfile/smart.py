@@ -1,6 +1,9 @@
+import ntpath
 import os
+import sys
 from collections import defaultdict
 from functools import partial
+from pathlib import PureWindowsPath
 from typing import (
     IO,
     Any,
@@ -405,6 +408,37 @@ def smart_copy(
             raise
 
 
+def _join_transfer_path(
+    destination: PathLike, relative: str, *, local_source: bool
+) -> str:
+    """Rebuild a source-relative path using the destination's path rules.
+
+    :param destination: Destination root.
+    :param relative: Relative path in the source backend's syntax.
+    :param local_source: Whether the source uses native filesystem separators.
+    """
+    parts = relative.split(os.sep if local_source else "/")
+    target = SmartPath(destination)
+    if target.pathlike.protocol == "file" and not local_source:
+        for part in parts:
+            if part in ("", ".", "..") or (
+                sys.platform == "win32"
+                and (
+                    any(c in '<>:"/\\|?*' or ord(c) < 32 for c in part)
+                    or part.endswith((" ", "."))
+                    or (
+                        ntpath.isreserved(part)  # pytype: disable=module-attr
+                        if sys.version_info >= (3, 13)
+                        else PureWindowsPath(part).is_reserved()
+                    )
+                )
+            ):
+                raise ValueError(
+                    f"Remote path component {part!r} violates local naming rules"
+                )
+    return fspath(target.joinpath(*parts))
+
+
 def _smart_sync_single_file(items: dict):
     src_root_path = items["src_root_path"]
     dst_root_path = items["dst_root_path"]
@@ -417,10 +451,14 @@ def _smart_sync_single_file(items: dict):
     force = items["force"]
     overwrite = items["overwrite"]
 
-    content_path = smart_relpath(src_file_path, start=src_root_path)
+    source = SmartPath(src_file_path)
+    content_path = source.relpath(start=src_root_path)
     if len(content_path) and content_path != ".":
-        content_path = content_path.lstrip("/")
-        dst_abs_file_path = smart_path_join(dst_root_path, content_path)
+        dst_abs_file_path = _join_transfer_path(
+            dst_root_path,
+            content_path,
+            local_source=source.pathlike.protocol == "file",
+        )
     else:
         # if content_path is empty, which means smart_isfile(src_path) is True,
         # this function is equal to smart_copy
@@ -724,16 +762,24 @@ def smart_open(
     :param buffering: buffering is an optional integer used to
         set the buffering policy. Only be used when support.
     :param followlinks: follow symbolic link, default `False`. Only be used when support
-    :param s3_open_func: Function used to open s3_url. Require the function includes
-        2 necessary parameters, file path and mode. only be used in s3 path.
-    :param max_workers: Max download / upload thread number, `None` by default,
-        will use global thread pool with 8 threads. Only be used in s3, http, hdfs.
-    :param max_buffer_size: Max cached buffer size in memory, 128MB by default.
-        Set to `0` will disable cache. Only be used in s3, http, hdfs.
-    :param block_forward: How many blocks of data cached from offset position, only for
-        read mode. Only be used in s3, http, hdfs.
-    :param block_size: Size of single block. Each block will be uploaded by single
-        thread. Only be used in s3, http, hdfs.
+    :param s3_open_func: S3 opener accepting a path and mode. The default
+        :func:`~megfile.s3_path.s3_buffered_open` supports read-ahead and
+        optional cache sharing. Other openers may accept fewer options.
+    :param max_workers: Private transfer thread count. By default, prefetch
+        readers share a pool of eight threads per reader class and process.
+    :param max_buffer_size: Buffer budget in bytes. Prefetch readers default
+        to 128 MiB. Set to ``0`` to disable caching and read-ahead.
+    :param block_forward: Read-ahead for S3, HTTP(S), HDFS and WebDAV adjusts
+        automatically by default (``None``). If you know you will read sequentially,
+        pass a positive integer to skip gradual growth and use a fixed window
+        from the first read. With the default eight workers, try ``block_forward=8``.
+        The cache must then hold the current block and eight blocks ahead
+        (at least 72 MiB with 8 MiB blocks). Set ``0`` to disable read-ahead.
+    :param block_size: Transfer block size in bytes. Prefetch readers default
+        to 8 MiB per block.
+    :param share_cache_key: Optional S3 cache group. Readers in the same thread
+        with the same key and byte budget can reuse downloads while keeping
+        independent positions.
     :param buffered: If you are operating pickle file without .pkl or .pickle extension,
         please set this to True to avoid the performance issue.
 
@@ -1065,7 +1111,7 @@ class SmartCacher(FileCacher):
         """
         :param path: Path to cache
         :type path: str
-        :param cache_path: Path to cache file, defaults to None, will use ``/tmp``
+        :param cache_path: Cache filename. Defaults to the system temp directory.
         :type cache_path: Optional[str], optional
         :param mode: Mode to open cache file, defaults to "r"
         :type mode: str, optional

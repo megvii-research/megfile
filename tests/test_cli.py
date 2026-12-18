@@ -1,12 +1,11 @@
 import os
-import platform
-import signal
 import sys
-import time
-from multiprocessing import Process, Queue
+from pathlib import Path
 
 import pytest
+from botocore.client import BaseClient
 from click.testing import CliRunner
+from pytest_mock import MockerFixture
 
 from megfile.cli import (
     _sftp_prompt_host_key,
@@ -14,8 +13,10 @@ from megfile.cli import (
     alias,
     cat,
     cli,
+    completion,
     config,
     cp,
+    edit,
     env,
     hdfs,
     head,
@@ -139,16 +140,16 @@ def test_ls_symlink(runner, testdir):
 
     result = runner.invoke(ls, ["--long", str(testdir)])
     assert result.exit_code == 0
-    assert f"symlink -> {testdir}/text" in result.output
-    assert f"symlink_err -> {testdir}/text1" in result.output
+    assert f"symlink -> {os.readlink(testdir / 'symlink')}" in result.output
+    assert f"symlink_err -> {os.readlink(testdir / 'symlink_err')}" in result.output
 
     result = runner.invoke(ls, ["--full", str(testdir)])
     assert result.exit_code == 0
     assert sorted(result.output.split("\n")) == sorted(
         [
-            f"{testdir}/text",
-            f"{testdir}/symlink",
-            f"{testdir}/symlink_err",
+            str(testdir / "text"),
+            str(testdir / "symlink"),
+            str(testdir / "symlink_err"),
             "",
         ]
     )
@@ -167,6 +168,30 @@ def test_cat(runner, testdir):
 
     assert result.exit_code == 0
     assert result.output == "hello"
+
+
+def test_edit_remote_file(
+    runner: CliRunner, s3_empty_client: BaseClient, mocker: MockerFixture
+) -> None:
+    """Pass a local copy to the editor, upload the edits and remove the cache."""
+    obj = {"Bucket": "bucket", "Key": "my notes.txt"}
+    s3_empty_client.put_object(**obj, Body=b"draft")
+
+    def update_file(args: list[str]) -> None:
+        """Simulate an editor that waits for the user to save the file."""
+        assert args[:-1] == ["my editor", "--wait"]
+        path = Path(args[-1])
+        assert path.read_bytes() == b"draft"
+        path.write_bytes(b"final")
+
+    editor = mocker.patch("megfile.cli.subprocess.check_call", side_effect=update_file)
+    result = runner.invoke(
+        edit, ["--editor", '"my editor" --wait', "s3://bucket/my notes.txt"]
+    )
+
+    assert result.exit_code == 0, result.exception
+    assert s3_empty_client.get_object(**obj)["Body"].read() == b"final"
+    assert not Path(editor.call_args.args[0][-1]).exists()
 
 
 def test_mv(runner, testdir, s3_empty_client):
@@ -448,39 +473,25 @@ def test_tail2(runner, tmpdir, mocker):
     assert result.output == "6\n7\n8\n9\n"
 
 
-@pytest.mark.skipif(
-    sys.version_info >= (3, 14),
-    reason="Skip on Python 3.14 because of python 3.14 on github not stabilize",
-)
-@pytest.mark.skipif(
-    platform.system() == "Darwin",
-    reason="macOS uses spawn for multiprocessing which cannot pickle local functions",
-)
-def test_tail_with_follow(runner, tmpdir, mocker):
-    with open(str(tmpdir / "text"), "w") as f:
-        for i in range(3):
-            f.write(str(i))
-            f.write("\n")
+def test_tail_with_follow(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow appended bytes until the next idle poll is interrupted."""
+    path = tmp_path / "text"
+    initial = b"0\n1\n2\n"
+    path.write_bytes(initial)
 
-    q = Queue()
+    def append_or_interrupt(seconds: float) -> None:
+        """Append on the first idle poll and interrupt on the second."""
+        with path.open("ab") as stream:
+            if stream.tell() > len(initial):
+                raise KeyboardInterrupt
+            stream.write(b"3\n4\n5\n")
 
-    def test(q):
-        result = runner.invoke(tail, ["-f", str(tmpdir / "text")])
-        q.put(result.output)
-
-    p = Process(target=test, args=(q,))
-    p.start()
-
-    with open(str(tmpdir / "text"), "a") as f:
-        for i in range(3, 6):
-            f.write(str(i))
-            f.write("\n")
-    time.sleep(1)
-    os.kill(p.pid, signal.SIGINT)
-    p.join()
-    output = q.get_nowait()
-
-    assert output == "0\n1\n2\n3\n4\n5\n\nAborted!\n"
+    monkeypatch.setattr("megfile.cli.time.sleep", append_or_interrupt)
+    result = runner.invoke(tail, ["-f", str(path)])
+    assert result.exit_code == 1
+    assert result.output == "0\n1\n2\n3\n4\n5\n\nAborted!\n"
 
 
 def test_to(runner, tmpdir):
@@ -746,6 +757,52 @@ def test_config_env(tmpdir, runner):
     assert config["env"]["A"] == "B"
 
 
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_completion_preserves_shell_config(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell: str
+) -> None:
+    """Install completion twice without overwriting or duplicating startup lines."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "bin" / "megfile")])
+    rc = tmp_path / f".{shell}rc"
+    rc.write_text("export LANG=C")
+
+    for _ in range(2):
+        result = runner.invoke(completion, [shell])
+        assert result.exit_code == 0, result.exception
+
+    assert rc.read_text().splitlines() == [
+        "export LANG=C",
+        f'eval "$(_MEGFILE_COMPLETE={shell}_source megfile)"',
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["", "file://"])
+def test_path_completion(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    """Keep the typed URI prefix and append a slash only to directories."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.txt").touch()
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "other").touch()
+    result = runner.invoke(
+        cli,
+        prog_name="megfile",
+        env={
+            "_MEGFILE_COMPLETE": "bash_complete",
+            "COMP_WORDS": f"megfile ls {prefix}rep",
+            "COMP_CWORD": "2",
+        },
+    )
+    assert result.exit_code == 0, result.exception
+    assert sorted(result.output.splitlines()) == [
+        f"plain,{prefix}report.txt",
+        f"plain,{prefix}reports/",
+    ]
+
+
 def test_sftp_env(mocker):
     mocker.patch("megfile.cli.SFTP_HOST_KEY_POLICY", "auto")
     sftp_add_host_key = mocker.patch("megfile.cli.sftp_add_host_key")
@@ -759,19 +816,13 @@ def test__sftp_prompt_host_key(mocker):
     assert sftp_add_host_key.call_count == 1
 
 
-def test__tail_follow_content(tmpdir, mocker):
-    with open(str(tmpdir / "text"), "w") as f:
-        for i in range(3):
-            f.write(str(i))
-            f.write("\n")
+def test__tail_follow_content(tmp_path: Path) -> None:
+    """Return byte offsets after reading new lines, including CRLF."""
+    path = tmp_path / "text"
+    path.write_bytes(b"0\r\n1\r\n2\r\n")
+    assert _tail_follow_content(str(path), 0) == 9
 
-    assert _tail_follow_content(str(tmpdir / "text"), 0) == 6
-
-    with open(str(tmpdir / "text"), "a") as f:
-        for i in range(3, 6):
-            f.write(str(i))
-            f.write("\n")
-
-    assert _tail_follow_content(str(tmpdir / "text"), 6) == 12
-
-    assert _tail_follow_content(str(tmpdir / "text"), 12) == 12
+    with path.open("ab") as stream:
+        stream.write(b"3\n4\n5\n")
+    assert _tail_follow_content(str(path), 9) == 15
+    assert _tail_follow_content(str(path), 15) == 15

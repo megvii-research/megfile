@@ -1,3 +1,4 @@
+import os
 import sys
 
 from megfile.lib import fnmatch
@@ -231,8 +232,10 @@ def test_filter():
     assert fnmatch.filter(file_list, "{{a,b},d}") == ["{a,d}"]
 
 
-def test_fnmatch():
+def test_fnmatch() -> None:
+    """Normalize local case and keep single wildcards inside one component."""
     assert fnmatch.fnmatch("a", "{a,b}")
     assert fnmatch.fnmatch("b", "{a,b}")
-    assert not fnmatch.fnmatch("A", "{a,b}")
+    assert fnmatch.fnmatch("A", "{a,b}") == (os.name == "nt")
+    assert not fnmatch.fnmatch("a/b", "*")
     assert not fnmatch.fnmatchcase("A", "{a,b}")
