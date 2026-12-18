@@ -181,6 +181,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: bandit-sarif.json
+          category: bandit
 
   pyre:
     runs-on: ${{ matrix.os }}
@@ -226,3 +227,4 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: pyre-sarif.json
+          category: pyre
