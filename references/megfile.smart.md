@@ -328,16 +328,24 @@ Here are a few examples:
   * **buffering** – buffering is an optional integer used to
     set the buffering policy. Only be used when support.
   * **followlinks** – follow symbolic link, default False. Only be used when support
-  * **s3_open_func** – Function used to open s3_url. Require the function includes
-    2 necessary parameters, file path and mode. only be used in s3 path.
-  * **max_workers** – Max download / upload thread number, None by default,
-    will use global thread pool with 8 threads. Only be used in s3, http, hdfs.
-  * **max_buffer_size** – Max cached buffer size in memory, 128MB by default.
-    Set to 0 will disable cache. Only be used in s3, http, hdfs.
-  * **block_forward** – How many blocks of data cached from offset position, only for
-    read mode. Only be used in s3, http, hdfs.
-  * **block_size** – Size of single block. Each block will be uploaded by single
-    thread. Only be used in s3, http, hdfs.
+  * **s3_open_func** – S3 opener accepting a path and mode. The default
+    [`s3_buffered_open()`](megfile.s3_path.md#megfile.s3_path.s3_buffered_open) supports read-ahead and
+    optional cache sharing. Other openers may accept fewer options.
+  * **max_workers** – Private transfer thread count. By default, prefetch
+    readers share a pool of eight threads per reader class and process.
+  * **max_buffer_size** – Buffer budget in bytes. Prefetch readers default
+    to 128 MiB. Set to `0` to disable caching and read-ahead.
+  * **block_forward** – Read-ahead for S3, HTTP(S), HDFS and WebDAV adjusts
+    automatically by default (`None`). If you know you will read sequentially,
+    pass a positive integer to skip gradual growth and use a fixed window
+    from the first read. With the default eight workers, try `block_forward=8`.
+    The cache must then hold the current block and eight blocks ahead
+    (at least 72 MiB with 8 MiB blocks). Set `0` to disable read-ahead.
+  * **block_size** – Transfer block size in bytes. Prefetch readers default
+    to 8 MiB per block.
+  * **share_cache_key** – Optional S3 cache group. Readers in the same thread
+    with the same key and byte budget can reuse downloads while keeping
+    independent positions.
   * **buffered** – If you are operating pickle file without .pkl or .pickle extension,
     please set this to True to avoid the performance issue.
 * **Returns:**
