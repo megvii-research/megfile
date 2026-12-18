@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -330,19 +331,25 @@
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">pathlike</span><span class="o">.</span><span class="n">relpath</span><span class="p">(</span><span class="n">start</span><span class="o">=</span><span class="n">start</span><span class="p">)</span></div>
 
 
+<div class="viewcode-block" id="SmartPath.parts">
+<a class="viewcode-back" href="../../megfile.smart_path.html#megfile.smart_path.SmartPath.parts">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">parts</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
 <span class="w">        </span><span class="sd">"""A tuple giving access to the path’s various components"""</span>
         <span class="n">parts</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">pathlike</span><span class="o">.</span><span class="n">parts</span>
         <span class="n">parts</span> <span class="o">=</span> <span class="p">(</span><span class="n">_to_aliased_path</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">parts</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="o">*</span><span class="n">parts</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
-        <span class="k">return</span> <span class="n">parts</span>
+        <span class="k">return</span> <span class="n">parts</span></div>
 
+
+<div class="viewcode-block" id="SmartPath.parents">
+<a class="viewcode-back" href="../../megfile.smart_path.html#megfile.smart_path.SmartPath.parents">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">parents</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"URIPathParents"</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        An immutable sequence providing access to the logical ancestors of the path</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="n">URIPathParents</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">URIPathParents</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span></div>
+
 
     <span class="n">symlink</span> <span class="o">=</span> <span class="n">_bind_function</span><span class="p">(</span><span class="s2">"symlink"</span><span class="p">,</span> <span class="n">before_callback</span><span class="o">=</span><span class="n">_to_unaliased_path</span><span class="p">)</span>
     <span class="n">symlink_to</span> <span class="o">=</span> <span class="n">_bind_function</span><span class="p">(</span><span class="s2">"symlink_to"</span><span class="p">,</span> <span class="n">before_callback</span><span class="o">=</span><span class="n">_to_unaliased_path</span><span class="p">)</span>

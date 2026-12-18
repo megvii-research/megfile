@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -83,6 +84,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">posixpath</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">cached_property</span><span class="p">,</span> <span class="n">lru_cache</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">logging</span><span class="w"> </span><span class="kn">import</span> <span class="n">getLogger</span>
@@ -204,6 +206,8 @@
     <span class="k">def</span><span class="w"> </span><span class="nf">_client</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">get_hdfs_client</span><span class="p">(</span><span class="n">profile_name</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_profile_name</span><span class="p">)</span>
 
+<div class="viewcode-block" id="HdfsPath.path_with_protocol">
+<a class="viewcode-back" href="../../megfile.hdfs_path.html#megfile.hdfs_path.HdfsPath.path_with_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_with_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return path with protocol, like hdfs://path"""</span>
@@ -211,8 +215,11 @@
         <span class="n">protocol_prefix</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_protocol_with_profile</span> <span class="o">+</span> <span class="s2">"://"</span>
         <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="n">protocol_prefix</span><span class="p">):</span>
             <span class="k">return</span> <span class="n">path</span>
-        <span class="k">return</span> <span class="n">protocol_prefix</span> <span class="o">+</span> <span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">protocol_prefix</span> <span class="o">+</span> <span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span></div>
 
+
+<div class="viewcode-block" id="HdfsPath.path_without_protocol">
+<a class="viewcode-back" href="../../megfile.hdfs_path.html#megfile.hdfs_path.HdfsPath.path_without_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_without_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return path without protocol, example: if path is hdfs://path, return path"""</span>
@@ -220,8 +227,11 @@
         <span class="n">protocol_prefix</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_protocol_with_profile</span> <span class="o">+</span> <span class="s2">"://"</span>
         <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="n">protocol_prefix</span><span class="p">):</span>
             <span class="n">path</span> <span class="o">=</span> <span class="n">path</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">protocol_prefix</span><span class="p">)</span> <span class="p">:]</span>
-        <span class="k">return</span> <span class="n">path</span>
+        <span class="k">return</span> <span class="n">path</span></div>
 
+
+<div class="viewcode-block" id="HdfsPath.parts">
+<a class="viewcode-back" href="../../megfile.hdfs_path.html#megfile.hdfs_path.HdfsPath.parts">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">parts</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
 <span class="w">        </span><span class="sd">"""A tuple giving access to the path’s various components"""</span>
@@ -230,7 +240,8 @@
         <span class="n">path</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">path</span> <span class="o">!=</span> <span class="s2">""</span><span class="p">:</span>
             <span class="n">parts</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"/"</span><span class="p">))</span>
-        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span></div>
+
 
 <div class="viewcode-block" id="HdfsPath.exists">
 <a class="viewcode-back" href="../../megfile.hdfs_path.html#megfile.hdfs_path.HdfsPath.exists">[docs]</a>
@@ -389,7 +400,7 @@
         <span class="k">def</span><span class="w"> </span><span class="nf">_is_dir</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">is_dir</span><span class="p">(</span><span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
 
-        <span class="n">fs_func</span> <span class="o">=</span> <span class="n">FSFunc</span><span class="p">(</span><span class="n">_exist</span><span class="p">,</span> <span class="n">_is_dir</span><span class="p">,</span> <span class="n">_scandir</span><span class="p">)</span>
+        <span class="n">fs_func</span> <span class="o">=</span> <span class="n">FSFunc</span><span class="p">(</span><span class="n">_exist</span><span class="p">,</span> <span class="n">_is_dir</span><span class="p">,</span> <span class="n">_scandir</span><span class="p">,</span> <span class="n">posixpath</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">real_path</span> <span class="ow">in</span> <span class="n">_create_missing_ok_generator</span><span class="p">(</span>
             <span class="n">iglob</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">glob_path</span><span class="p">),</span> <span class="n">recursive</span><span class="o">=</span><span class="n">recursive</span><span class="p">,</span> <span class="n">fs</span><span class="o">=</span><span class="n">fs_func</span><span class="p">),</span>
             <span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">,</span>
@@ -760,24 +771,27 @@
         <span class="n">atomic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IO</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Open a file on the specified path.</span>
+<span class="w">        </span><span class="sd">"""Open an HDFS file for reading, writing or appending.</span>
 
-<span class="sd">        :param mode: Mode to open the file. Supports 'r', 'rb', 'w', 'wb', 'a', 'ab'.</span>
-<span class="sd">        :param buffering: Optional integer used to set the buffering policy.</span>
-<span class="sd">        :param encoding: Name of the encoding used to decode or encode the file.</span>
-<span class="sd">                        Should only be used in text mode.</span>
-<span class="sd">        :param errors: Optional string specifying how encoding and decoding errors are</span>
-<span class="sd">                    to be handled. Cannot be used in binary mode.</span>
-<span class="sd">        :param max_workers: Max download thread number, `None` by default,</span>
-<span class="sd">            will use global thread pool with 8 threads.</span>
-<span class="sd">        :param max_buffer_size: Max cached buffer size in memory, 128MB by default.</span>
-<span class="sd">            Set to `0` will disable cache.</span>
-<span class="sd">        :param block_forward: Number of blocks of data for reader cached from the</span>
-<span class="sd">            offset position.</span>
-<span class="sd">        :param block_size: Size of a single block for reader, default is 8MB.</span>
-<span class="sd">        :returns: A file-like object.</span>
-<span class="sd">        :raises ValueError: If an unacceptable mode is provided.</span>
+<span class="sd">        Read-only handles use a seekable prefetch reader. The block cache and</span>
+<span class="sd">        download thread settings apply only to reads.</span>
+
+<span class="sd">        :param mode: Read, write or append mode, in binary or text form.</span>
+<span class="sd">        :param encoding: Text encoding for text mode.</span>
+<span class="sd">        :param errors: Error handling policy for text mode.</span>
+<span class="sd">        :param max_workers: Private download thread count. The default ``None``</span>
+<span class="sd">            uses the shared thread pool.</span>
+<span class="sd">        :param block_size: Size of each download block in bytes (default 8 MiB).</span>
+<span class="sd">        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).</span>
+<span class="sd">            Zero disables caching and read-ahead.</span>
+<span class="sd">        :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">            If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">            ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">            the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">        :param buffering: Buffer size passed to the HDFS client for writes.</span>
+<span class="sd">        :param atomic: Unsupported on HDFS. Enabling it logs a warning.</span>
+<span class="sd">        :returns: A file-like object in the requested mode.</span>
+<span class="sd">        :raises ValueError: If the mode is unsupported or the window is too large.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="s2">"+"</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"unacceptable mode: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">mode</span><span class="p">)</span>

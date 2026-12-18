@@ -48,6 +48,7 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">API Reference</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="megfile.smart.html">megfile.smart module</a></li>
@@ -278,6 +279,7 @@
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.joinpath"><code class="docutils literal notranslate"><span class="pre">FSPath.joinpath()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.listdir"><code class="docutils literal notranslate"><span class="pre">FSPath.listdir()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.load"><code class="docutils literal notranslate"><span class="pre">FSPath.load()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.match"><code class="docutils literal notranslate"><span class="pre">FSPath.match()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.md5"><code class="docutils literal notranslate"><span class="pre">FSPath.md5()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.mkdir"><code class="docutils literal notranslate"><span class="pre">FSPath.mkdir()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.open"><code class="docutils literal notranslate"><span class="pre">FSPath.open()</span></code></a></li>
@@ -288,6 +290,7 @@
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.protocol"><code class="docutils literal notranslate"><span class="pre">FSPath.protocol</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.readlink"><code class="docutils literal notranslate"><span class="pre">FSPath.readlink()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.realpath"><code class="docutils literal notranslate"><span class="pre">FSPath.realpath()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.relative_to"><code class="docutils literal notranslate"><span class="pre">FSPath.relative_to()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.relpath"><code class="docutils literal notranslate"><span class="pre">FSPath.relpath()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.remove"><code class="docutils literal notranslate"><span class="pre">FSPath.remove()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="megfile.fs_path.html#megfile.fs_path.FSPath.rename"><code class="docutils literal notranslate"><span class="pre">FSPath.rename()</span></code></a></li>
@@ -492,7 +495,48 @@
 <li class="toctree-l2"><a class="reference internal" href="megfile.hdfs_path.html#megfile.hdfs_path.is_hdfs"><code class="docutils literal notranslate"><span class="pre">is_hdfs()</span></code></a></li>
 </ul>
 </li>
-<li class="toctree-l1"><a class="reference internal" href="megfile.webdav_path.html">megfile.webdav_path module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="megfile.webdav_path.html">megfile.webdav_path module</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath"><code class="docutils literal notranslate"><span class="pre">WebdavPath</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.absolute"><code class="docutils literal notranslate"><span class="pre">WebdavPath.absolute()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.chmod"><code class="docutils literal notranslate"><span class="pre">WebdavPath.chmod()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.copy"><code class="docutils literal notranslate"><span class="pre">WebdavPath.copy()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.cwd"><code class="docutils literal notranslate"><span class="pre">WebdavPath.cwd()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.exists"><code class="docutils literal notranslate"><span class="pre">WebdavPath.exists()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.getmtime"><code class="docutils literal notranslate"><span class="pre">WebdavPath.getmtime()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.getsize"><code class="docutils literal notranslate"><span class="pre">WebdavPath.getsize()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.glob"><code class="docutils literal notranslate"><span class="pre">WebdavPath.glob()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.glob_stat"><code class="docutils literal notranslate"><span class="pre">WebdavPath.glob_stat()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.iglob"><code class="docutils literal notranslate"><span class="pre">WebdavPath.iglob()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_dir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.is_dir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_file"><code class="docutils literal notranslate"><span class="pre">WebdavPath.is_file()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_symlink"><code class="docutils literal notranslate"><span class="pre">WebdavPath.is_symlink()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.iterdir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.iterdir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.listdir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.listdir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.load"><code class="docutils literal notranslate"><span class="pre">WebdavPath.load()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.md5"><code class="docutils literal notranslate"><span class="pre">WebdavPath.md5()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.mkdir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.mkdir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.open"><code class="docutils literal notranslate"><span class="pre">WebdavPath.open()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.parts"><code class="docutils literal notranslate"><span class="pre">WebdavPath.parts</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.protocol"><code class="docutils literal notranslate"><span class="pre">WebdavPath.protocol</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.realpath"><code class="docutils literal notranslate"><span class="pre">WebdavPath.realpath()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.remove"><code class="docutils literal notranslate"><span class="pre">WebdavPath.remove()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.rename"><code class="docutils literal notranslate"><span class="pre">WebdavPath.rename()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.replace"><code class="docutils literal notranslate"><span class="pre">WebdavPath.replace()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.resolve"><code class="docutils literal notranslate"><span class="pre">WebdavPath.resolve()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.rmdir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.rmdir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.save"><code class="docutils literal notranslate"><span class="pre">WebdavPath.save()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scan"><code class="docutils literal notranslate"><span class="pre">WebdavPath.scan()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scan_stat"><code class="docutils literal notranslate"><span class="pre">WebdavPath.scan_stat()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scandir"><code class="docutils literal notranslate"><span class="pre">WebdavPath.scandir()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.stat"><code class="docutils literal notranslate"><span class="pre">WebdavPath.stat()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.sync"><code class="docutils literal notranslate"><span class="pre">WebdavPath.sync()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.unlink"><code class="docutils literal notranslate"><span class="pre">WebdavPath.unlink()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.WebdavPath.walk"><code class="docutils literal notranslate"><span class="pre">WebdavPath.walk()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="megfile.webdav_path.html#megfile.webdav_path.is_webdav"><code class="docutils literal notranslate"><span class="pre">is_webdav()</span></code></a></li>
+</ul>
+</li>
 </ul>
 </div>
 </section>

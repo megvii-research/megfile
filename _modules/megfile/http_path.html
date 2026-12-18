@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -253,9 +254,12 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">protocol</span> <span class="o">=</span> <span class="s2">"https"</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">request_kwargs</span> <span class="o">=</span> <span class="n">deepcopy</span><span class="p">(</span><span class="n">DEFAULT_REQUEST_KWARGS</span><span class="p">)</span>
 
+<div class="viewcode-block" id="HttpPath.session">
+<a class="viewcode-back" href="../../megfile.http_path.html#megfile.http_path.HttpPath.session">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">session</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="k">return</span> <span class="n">get_http_session</span><span class="p">(</span><span class="n">status_forcelist</span><span class="o">=</span><span class="p">(),</span> <span class="o">**</span><span class="bp">self</span><span class="o">.</span><span class="n">request_kwargs</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">get_http_session</span><span class="p">(</span><span class="n">status_forcelist</span><span class="o">=</span><span class="p">(),</span> <span class="o">**</span><span class="bp">self</span><span class="o">.</span><span class="n">request_kwargs</span><span class="p">)</span></div>
+
 
 <div class="viewcode-block" id="HttpPath.open">
 <a class="viewcode-back" href="../../megfile.http_path.html#megfile.http_path.HttpPath.open">[docs]</a>
@@ -270,26 +274,26 @@
         <span class="n">block_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_BLOCK_SIZE</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="n">BufferedReader</span><span class="p">,</span> <span class="n">HttpPrefetchReader</span><span class="p">]:</span>
-<span class="w">        </span><span class="sd">"""Open a BytesIO to read binary data of given http(s) url</span>
+<span class="w">        </span><span class="sd">"""Open an HTTP or HTTPS response for reading.</span>
 
-<span class="sd">        .. note ::</span>
+<span class="sd">        The reader uses range requests when the server advertises byte ranges,</span>
+<span class="sd">        the content spans at least two full blocks and no content encoding is</span>
+<span class="sd">        present. Otherwise it streams the response without block prefetching.</span>
 
-<span class="sd">            Essentially, it reads data of http(s) url to memory by requests,</span>
-<span class="sd">            and then return BytesIO to user.</span>
-
-<span class="sd">        :param mode: Only supports 'r' or 'rb' mode now</span>
-<span class="sd">        :param encoding: encoding is the name of the encoding used to decode or encode</span>
-<span class="sd">            the file. This should only be used in text mode.</span>
-<span class="sd">        :param errors: errors is an optional string that specifies how encoding and</span>
-<span class="sd">            decoding errors are to be handled—this cannot be used in binary mode.</span>
-<span class="sd">        :param max_workers: Max download thread number, `None` by default,</span>
-<span class="sd">            will use global thread pool with 8 threads.</span>
-<span class="sd">        :param max_buffer_size: Max cached buffer size in memory, 128MB by default.</span>
-<span class="sd">            Set to `0` will disable cache.</span>
-<span class="sd">        :param block_forward: How many blocks of data cached from offset position</span>
-<span class="sd">        :param block_size: Size of single block, 8MB by default. Each block will</span>
-<span class="sd">            be uploaded or downloaded by single thread.</span>
-<span class="sd">        :return: A file-like object with http(s) data</span>
+<span class="sd">        :param mode: Text (``r``) or binary (``rb``) read mode.</span>
+<span class="sd">        :param encoding: Text encoding for text mode.</span>
+<span class="sd">        :param errors: Error handling policy for text mode.</span>
+<span class="sd">        :param max_workers: Private download thread count. The default ``None``</span>
+<span class="sd">            uses the shared thread pool.</span>
+<span class="sd">        :param block_size: Size of each download block in bytes (default 8 MiB).</span>
+<span class="sd">        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).</span>
+<span class="sd">            Zero disables caching and read-ahead.</span>
+<span class="sd">        :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">            If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">            ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">            the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">        :returns: A file-like object in the requested mode.</span>
+<span class="sd">        :raises ValueError: If the mode is unsupported or the window is too large.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="n">mode</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"rb"</span><span class="p">,):</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"unacceptable mode: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">mode</span><span class="p">)</span>

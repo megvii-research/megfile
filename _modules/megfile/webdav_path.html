@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>megfile.webdav_path &mdash; megfile  documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=19f00094" />
+
+  
+  <!--[if lt IE 9]>
+    <script src="../../_static/js/html5shiv.min.js"></script>
+  <![endif]-->
+  
+        <script src="../../_static/jquery.js?v=5d32c60e"></script>
+        <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="../../_static/documentation_options.js?v=5929fcd5"></script>
+        <script src="../../_static/doctools.js?v=9a2dae69"></script>
+        <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            megfile
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../advanced.html">Advanced User Guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../benchmark.html">Benchmark</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../changelog.html">CHANGELOG</a></li>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/megvii-research/megfile">GitHub</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">megfile</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+      <li class="breadcrumb-item active">megfile.webdav_path</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for megfile.webdav_path</h1><div class="highlight"><pre>
+<span></span><span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">posixpath</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">shlex</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">subprocess</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">cached_property</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">logging</span><span class="w"> </span><span class="kn">import</span> <span class="n">getLogger</span> <span class="k">as</span> <span class="n">get_logger</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">IO</span><span class="p">,</span> <span class="n">BinaryIO</span><span class="p">,</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Iterable</span><span class="p">,</span> <span class="n">Iterator</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">urllib.parse</span><span class="w"> </span><span class="kn">import</span> <span class="n">quote</span><span class="p">,</span> <span class="n">unquote</span><span class="p">,</span> <span class="n">urlsplit</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">dateutil.parser</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">webdav3.client</span><span class="w"> </span><span class="kn">import</span> <span class="n">Client</span> <span class="k">as</span> <span class="n">WebdavClient</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">webdav3.client</span><span class="w"> </span><span class="kn">import</span> <span class="n">WebDavXmlUtils</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">webdav3.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">RemoteResourceNotFound</span><span class="p">,</span>
+    <span class="n">ResponseErrorCode</span><span class="p">,</span>
+    <span class="n">WebDavException</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">webdav3.urn</span><span class="w"> </span><span class="kn">import</span> <span class="n">Urn</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.config</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">READER_BLOCK_SIZE</span><span class="p">,</span>
+    <span class="n">READER_MAX_BUFFER_SIZE</span><span class="p">,</span>
+    <span class="n">WEBDAV_MAX_RETRY_TIMES</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.errors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">SameFileError</span><span class="p">,</span>
+    <span class="n">_create_missing_ok_generator</span><span class="p">,</span>
+    <span class="n">http_should_retry</span><span class="p">,</span>
+    <span class="n">patch_method</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.interfaces</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ContextIterator</span><span class="p">,</span>
+    <span class="n">FileEntry</span><span class="p">,</span>
+    <span class="n">PathLike</span><span class="p">,</span>
+    <span class="n">StatResult</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.compare</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_same_file</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.compat</span><span class="w"> </span><span class="kn">import</span> <span class="n">fspath</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.fnmatch</span><span class="w"> </span><span class="kn">import</span> <span class="n">translate</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.glob</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">has_magic</span><span class="p">,</span>
+    <span class="n">replace_recursive_wildcard</span><span class="p">,</span>
+    <span class="n">should_recursive_glob</span><span class="p">,</span>
+    <span class="n">split_magic</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.webdav_memory_handler</span><span class="w"> </span><span class="kn">import</span> <span class="n">WebdavMemoryHandler</span><span class="p">,</span> <span class="n">_webdav_stat</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.webdav_prefetch_reader</span><span class="w"> </span><span class="kn">import</span> <span class="n">WebdavPrefetchReader</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.pathlike</span><span class="w"> </span><span class="kn">import</span> <span class="n">URIPath</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.smart_path</span><span class="w"> </span><span class="kn">import</span> <span class="n">SmartPath</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.utils</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">_is_pickle</span><span class="p">,</span>
+    <span class="n">binary_open</span><span class="p">,</span>
+    <span class="n">calculate_md5</span><span class="p">,</span>
+    <span class="n">copyfileobj</span><span class="p">,</span>
+    <span class="n">thread_local</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">_logger</span> <span class="o">=</span> <span class="n">get_logger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"WebdavPath"</span><span class="p">,</span>
+    <span class="s2">"is_webdav"</span><span class="p">,</span>
+<span class="p">]</span>
+
+<span class="n">WEBDAV_USERNAME</span> <span class="o">=</span> <span class="s2">"WEBDAV_USERNAME"</span>
+<span class="n">WEBDAV_PASSWORD</span> <span class="o">=</span> <span class="s2">"WEBDAV_PASSWORD"</span>
+<span class="n">WEBDAV_TOKEN</span> <span class="o">=</span> <span class="s2">"WEBDAV_TOKEN"</span>
+<span class="n">WEBDAV_TOKEN_COMMAND</span> <span class="o">=</span> <span class="s2">"WEBDAV_TOKEN_COMMAND"</span>
+<span class="n">WEBDAV_TIMEOUT</span> <span class="o">=</span> <span class="s2">"WEBDAV_TIMEOUT"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_make_stat</span><span class="p">(</span><span class="n">info</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StatResult</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert WebDAV info dict to StatResult"""</span>
+    <span class="n">size</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">info</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"size"</span><span class="p">)</span> <span class="ow">or</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="c1"># WebDAV returns datetime objects, convert to timestamp</span>
+    <span class="n">mtime_str</span> <span class="o">=</span> <span class="n">info</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"modified"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">mtime</span> <span class="o">=</span> <span class="n">dateutil</span><span class="o">.</span><span class="n">parser</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span><span class="n">mtime_str</span><span class="p">)</span><span class="o">.</span><span class="n">timestamp</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+        <span class="n">mtime</span> <span class="o">=</span> <span class="mf">0.0</span>
+
+    <span class="n">isdir</span> <span class="o">=</span> <span class="n">info</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"isdir"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">StatResult</span><span class="p">(</span>
+        <span class="n">size</span><span class="o">=</span><span class="n">size</span><span class="p">,</span>
+        <span class="n">mtime</span><span class="o">=</span><span class="n">mtime</span><span class="p">,</span>
+        <span class="n">isdir</span><span class="o">=</span><span class="n">isdir</span><span class="p">,</span>
+        <span class="n">islnk</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>  <span class="c1"># WebDAV doesn't support symlinks</span>
+        <span class="n">extra</span><span class="o">=</span><span class="n">info</span><span class="p">,</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_make_entry</span><span class="p">(</span><span class="n">info</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span> <span class="n">root_relative</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">root_absolute</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FileEntry</span><span class="p">:</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="n">info</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">rstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">FileEntry</span><span class="p">(</span>
+        <span class="n">name</span><span class="p">,</span>
+        <span class="n">posixpath</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">root_absolute</span><span class="p">,</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">relpath</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">root_relative</span><span class="p">)),</span>
+        <span class="n">_make_stat</span><span class="p">(</span><span class="n">info</span><span class="p">),</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">provide_connect_info</span><span class="p">(</span>
+    <span class="n">hostname</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">username</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">password</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token_command</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Provide connection info for WebDAV client"""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">username</span><span class="p">:</span>
+        <span class="n">username</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">WEBDAV_USERNAME</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">password</span><span class="p">:</span>
+        <span class="n">password</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">WEBDAV_PASSWORD</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">token</span><span class="p">:</span>
+        <span class="n">token</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">WEBDAV_TOKEN</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">token_command</span><span class="p">:</span>
+        <span class="n">token_command</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">WEBDAV_TOKEN_COMMAND</span><span class="p">)</span>
+
+    <span class="n">timeout</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="n">WEBDAV_TIMEOUT</span><span class="p">,</span> <span class="s2">"30"</span><span class="p">))</span>
+
+    <span class="n">options</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="s2">"webdav_hostname"</span><span class="p">:</span> <span class="n">hostname</span><span class="p">,</span>
+        <span class="s2">"webdav_timeout"</span><span class="p">:</span> <span class="n">timeout</span><span class="p">,</span>
+        <span class="s2">"webdav_disable_check"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="p">}</span>
+
+    <span class="k">if</span> <span class="n">token_command</span><span class="p">:</span>
+        <span class="n">options</span><span class="p">[</span><span class="s2">"webdav_token_command"</span><span class="p">]</span> <span class="o">=</span> <span class="n">token_command</span>
+    <span class="k">elif</span> <span class="n">token</span><span class="p">:</span>
+        <span class="n">options</span><span class="p">[</span><span class="s2">"webdav_token"</span><span class="p">]</span> <span class="o">=</span> <span class="n">token</span>
+    <span class="k">elif</span> <span class="n">username</span> <span class="ow">and</span> <span class="n">password</span><span class="p">:</span>
+        <span class="n">options</span><span class="p">[</span><span class="s2">"webdav_login"</span><span class="p">]</span> <span class="o">=</span> <span class="n">username</span>
+        <span class="n">options</span><span class="p">[</span><span class="s2">"webdav_password"</span><span class="p">]</span> <span class="o">=</span> <span class="n">password</span>
+
+    <span class="k">return</span> <span class="n">options</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_patch_execute_request</span><span class="p">(</span>
+    <span class="n">client</span><span class="p">:</span> <span class="n">WebdavClient</span><span class="p">,</span>
+    <span class="n">status_forcelist</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="mi">409</span><span class="p">,</span> <span class="mi">500</span><span class="p">,</span> <span class="mi">502</span><span class="p">,</span> <span class="mi">503</span><span class="p">,</span> <span class="mi">504</span><span class="p">),</span>
+    <span class="n">max_retries</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">WEBDAV_MAX_RETRY_TIMES</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">WebdavClient</span><span class="p">:</span>
+    <span class="n">retry_status_codes</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">status_forcelist</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">webdav_update_token_by_command</span><span class="p">():</span>
+        <span class="n">cmds</span> <span class="o">=</span> <span class="n">shlex</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command</span><span class="p">)</span>
+        <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command_last_call</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+        <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">check_output</span><span class="p">(</span><span class="n">cmds</span><span class="p">)</span><span class="o">.</span><span class="n">decode</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="n">_logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"update webdav token by command: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">webdav_should_retry</span><span class="p">(</span><span class="n">error</span><span class="p">:</span> <span class="ne">Exception</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">http_should_retry</span><span class="p">(</span><span class="n">error</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">ResponseErrorCode</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">error</span><span class="o">.</span><span class="n">code</span> <span class="ow">in</span> <span class="n">retry_status_codes</span>  <span class="c1"># pytype: disable=attribute-error</span>
+        <span class="p">):</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="nb">isinstance</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">ResponseErrorCode</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">error</span><span class="o">.</span><span class="n">code</span> <span class="o">==</span> <span class="mi">401</span>  <span class="c1"># pytype: disable=attribute-error</span>
+        <span class="p">):</span>
+            <span class="n">token_command</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command</span>  <span class="c1"># pyre-ignore[16]</span>
+            <span class="n">last_call</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command_last_call</span>  <span class="c1"># pyre-ignore[16]</span>
+            <span class="k">if</span> <span class="n">token_command</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">last_call</span> <span class="o">&gt;</span> <span class="mi">5</span><span class="p">:</span>
+                <span class="n">webdav_update_token_by_command</span><span class="p">()</span>
+                <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">return</span> <span class="kc">False</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">after_callback</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">action</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">headers_ext</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">response</span><span class="o">.</span><span class="n">status_code</span> <span class="ow">in</span> <span class="n">status_forcelist</span><span class="p">:</span>
+            <span class="n">response</span><span class="o">.</span><span class="n">raise_for_status</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">response</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">before_callback</span><span class="p">(</span><span class="n">action</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">headers_ext</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="c1"># refresh token if needed</span>
+        <span class="k">if</span> <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token</span><span class="p">:</span>
+            <span class="n">webdav_update_token_by_command</span><span class="p">()</span>
+        <span class="n">_logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span>
+            <span class="s2">"send http request: </span><span class="si">%s</span><span class="s2"> </span><span class="si">%r</span><span class="s2">, with parameters: </span><span class="si">%s</span><span class="s2">, headers: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span>
+            <span class="n">action</span><span class="p">,</span>
+            <span class="n">path</span><span class="p">,</span>
+            <span class="n">data</span><span class="p">,</span>
+            <span class="n">headers_ext</span><span class="p">,</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">retry_callback</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">action</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">headers_ext</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">data</span> <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="s2">"seek"</span><span class="p">):</span>
+            <span class="n">data</span><span class="o">.</span><span class="n">seek</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">Iterator</span><span class="p">):</span>
+            <span class="n">_logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">"Can not retry http request with iterator data"</span><span class="p">)</span>
+            <span class="k">raise</span>
+
+    <span class="n">client</span><span class="o">.</span><span class="n">execute_request</span> <span class="o">=</span> <span class="n">patch_method</span><span class="p">(</span>
+        <span class="n">client</span><span class="o">.</span><span class="n">execute_request</span><span class="p">,</span>
+        <span class="n">max_retries</span><span class="o">=</span><span class="n">max_retries</span><span class="p">,</span>
+        <span class="n">should_retry</span><span class="o">=</span><span class="n">webdav_should_retry</span><span class="p">,</span>
+        <span class="n">before_callback</span><span class="o">=</span><span class="n">before_callback</span><span class="p">,</span>
+        <span class="n">after_callback</span><span class="o">=</span><span class="n">after_callback</span><span class="p">,</span>
+        <span class="n">retry_callback</span><span class="o">=</span><span class="n">retry_callback</span><span class="p">,</span>
+    <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">client</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_get_webdav_client</span><span class="p">(</span>
+    <span class="n">hostname</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">username</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">password</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token_command</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">WebdavClient</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Get WebDAV client"""</span>
+    <span class="n">options</span> <span class="o">=</span> <span class="n">provide_connect_info</span><span class="p">(</span><span class="n">hostname</span><span class="p">,</span> <span class="n">username</span><span class="p">,</span> <span class="n">password</span><span class="p">,</span> <span class="n">token</span><span class="p">,</span> <span class="n">token_command</span><span class="p">)</span>
+    <span class="n">client</span> <span class="o">=</span> <span class="n">WebdavClient</span><span class="p">(</span><span class="n">options</span><span class="p">)</span>
+    <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command</span> <span class="o">=</span> <span class="n">options</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span>  <span class="c1"># pyre-ignore[16]</span>
+        <span class="s2">"webdav_token_command"</span><span class="p">,</span> <span class="kc">None</span>
+    <span class="p">)</span>
+    <span class="n">client</span><span class="o">.</span><span class="n">webdav</span><span class="o">.</span><span class="n">token_command_last_call</span> <span class="o">=</span> <span class="mi">0</span>  <span class="c1"># pyre-ignore[16]</span>
+    <span class="n">client</span> <span class="o">=</span> <span class="n">_patch_execute_request</span><span class="p">(</span><span class="n">client</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">client</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">get_webdav_client</span><span class="p">(</span>
+    <span class="n">hostname</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">username</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">password</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">token_command</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">WebdavClient</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Get cached WebDAV client"""</span>
+    <span class="k">return</span> <span class="n">thread_local</span><span class="p">(</span>
+        <span class="sa">f</span><span class="s2">"webdav_client:</span><span class="si">{</span><span class="n">hostname</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">username</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">password</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">token</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">token_command</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+        <span class="n">_get_webdav_client</span><span class="p">,</span>
+        <span class="n">hostname</span><span class="p">,</span>
+        <span class="n">username</span><span class="p">,</span>
+        <span class="n">password</span><span class="p">,</span>
+        <span class="n">token</span><span class="p">,</span>
+    <span class="p">)</span>
+
+
+<div class="viewcode-block" id="is_webdav">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.is_webdav">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">is_webdav</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Test if a path is WebDAV path</span>
+
+<span class="sd">    :param path: Path to be tested</span>
+<span class="sd">    :returns: True if a path is WebDAV path, else False</span>
+<span class="sd">    """</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="n">fspath</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+    <span class="n">parts</span> <span class="o">=</span> <span class="n">urlsplit</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">parts</span><span class="o">.</span><span class="n">scheme</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"webdav"</span><span class="p">,</span> <span class="s2">"webdavs"</span><span class="p">)</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_webdav_scan_pairs</span><span class="p">(</span>
+    <span class="n">src_url</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">dst_url</span><span class="p">:</span> <span class="n">PathLike</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="n">PathLike</span><span class="p">,</span> <span class="n">PathLike</span><span class="p">]]:</span>
+    <span class="k">for</span> <span class="n">src_file_path</span> <span class="ow">in</span> <span class="n">WebdavPath</span><span class="p">(</span><span class="n">src_url</span><span class="p">)</span><span class="o">.</span><span class="n">scan</span><span class="p">():</span>
+        <span class="n">content_path</span> <span class="o">=</span> <span class="n">src_file_path</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">src_url</span><span class="p">))</span> <span class="p">:]</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">content_path</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">dst_file_path</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">WebdavPath</span><span class="p">(</span><span class="n">dst_url</span><span class="p">)</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">content_path</span><span class="p">)</span><span class="o">.</span><span class="n">path_with_protocol</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">dst_file_path</span> <span class="o">=</span> <span class="n">dst_url</span>
+        <span class="k">yield</span> <span class="n">src_file_path</span><span class="p">,</span> <span class="n">dst_file_path</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_webdav_scan</span><span class="p">(</span><span class="n">client</span><span class="p">:</span> <span class="n">WebdavClient</span><span class="p">,</span> <span class="n">remote_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+    <span class="n">directory_urn</span> <span class="o">=</span> <span class="n">Urn</span><span class="p">(</span><span class="n">remote_path</span><span class="p">,</span> <span class="n">directory</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="n">Urn</span><span class="o">.</span><span class="n">normalize_path</span><span class="p">(</span><span class="n">client</span><span class="o">.</span><span class="n">get_full_path</span><span class="p">(</span><span class="n">directory_urn</span><span class="p">))</span>
+    <span class="n">response</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">execute_request</span><span class="p">(</span>
+        <span class="n">action</span><span class="o">=</span><span class="s2">"list"</span><span class="p">,</span> <span class="n">path</span><span class="o">=</span><span class="n">directory_urn</span><span class="o">.</span><span class="n">quote</span><span class="p">(),</span> <span class="n">headers_ext</span><span class="o">=</span><span class="p">[</span><span class="s2">"Depth: infinity"</span><span class="p">]</span>
+    <span class="p">)</span>
+    <span class="n">subfiles</span> <span class="o">=</span> <span class="n">WebDavXmlUtils</span><span class="o">.</span><span class="n">parse_get_list_info_response</span><span class="p">(</span><span class="n">response</span><span class="o">.</span><span class="n">content</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[</span>
+        <span class="n">subfile</span>
+        <span class="k">for</span> <span class="n">subfile</span> <span class="ow">in</span> <span class="n">subfiles</span>
+        <span class="k">if</span> <span class="n">Urn</span><span class="o">.</span><span class="n">compare_path</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">subfile</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"path"</span><span class="p">))</span> <span class="ow">is</span> <span class="kc">False</span>
+    <span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_webdav_scandir</span><span class="p">(</span><span class="n">client</span><span class="p">:</span> <span class="n">WebdavClient</span><span class="p">,</span> <span class="n">remote_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+    <span class="k">return</span> <span class="n">client</span><span class="o">.</span><span class="n">list</span><span class="p">(</span><span class="n">remote_path</span><span class="p">,</span> <span class="n">get_info</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_webdav_check_accept_ranges</span><span class="p">(</span><span class="n">client</span><span class="p">:</span> <span class="n">WebdavClient</span><span class="p">,</span> <span class="n">remote_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+    <span class="n">urn</span> <span class="o">=</span> <span class="n">Urn</span><span class="p">(</span><span class="n">remote_path</span><span class="p">)</span>
+    <span class="n">response</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">execute_request</span><span class="p">(</span><span class="n">action</span><span class="o">=</span><span class="s2">"download"</span><span class="p">,</span> <span class="n">path</span><span class="o">=</span><span class="n">urn</span><span class="o">.</span><span class="n">quote</span><span class="p">())</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="n">headers</span> <span class="o">=</span> <span class="n">response</span><span class="o">.</span><span class="n">headers</span>
+    <span class="k">return</span> <span class="n">headers</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Accept-Ranges"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"bytes"</span>
+
+
+<div class="viewcode-block" id="WebdavPath">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath">[docs]</a>
+<span class="nd">@SmartPath</span><span class="o">.</span><span class="n">register</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">WebdavPath</span><span class="p">(</span><span class="n">URIPath</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""WebDAV protocol</span>
+
+<span class="sd">    uri format:</span>
+<span class="sd">        - webdav://[username[:password]@]hostname[:port]/file_path</span>
+<span class="sd">        - webdavs://[username[:password]@]hostname[:port]/file_path</span>
+<span class="sd">    """</span>
+
+    <span class="n">protocol</span> <span class="o">=</span> <span class="s2">"webdav"</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="s2">"PathLike"</span><span class="p">,</span> <span class="o">*</span><span class="n">other_paths</span><span class="p">:</span> <span class="s2">"PathLike"</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="o">*</span><span class="n">other_paths</span><span class="p">)</span>
+        <span class="n">parts</span> <span class="o">=</span> <span class="n">urlsplit</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span> <span class="o">=</span> <span class="n">parts</span>
+
+        <span class="c1"># Normalize scheme to webdav/webdavs</span>
+        <span class="k">if</span> <span class="n">parts</span><span class="o">.</span><span class="n">scheme</span> <span class="o">==</span> <span class="s2">"http"</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_webdav_scheme</span> <span class="o">=</span> <span class="s2">"webdav"</span>
+        <span class="k">elif</span> <span class="n">parts</span><span class="o">.</span><span class="n">scheme</span> <span class="o">==</span> <span class="s2">"https"</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_webdav_scheme</span> <span class="o">=</span> <span class="s2">"webdavs"</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_webdav_scheme</span> <span class="o">=</span> <span class="n">parts</span><span class="o">.</span><span class="n">scheme</span>
+
+        <span class="c1"># Build hostname with scheme</span>
+        <span class="n">scheme_for_hostname</span> <span class="o">=</span> <span class="s2">"https"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_webdav_scheme</span> <span class="o">==</span> <span class="s2">"webdavs"</span> <span class="k">else</span> <span class="s2">"http"</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_hostname</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">scheme_for_hostname</span><span class="si">}</span><span class="s2">://</span><span class="si">{</span><span class="n">parts</span><span class="o">.</span><span class="n">hostname</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">if</span> <span class="n">parts</span><span class="o">.</span><span class="n">port</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_hostname</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">":</span><span class="si">{</span><span class="n">parts</span><span class="o">.</span><span class="n">port</span><span class="si">}</span><span class="s2">"</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span> <span class="o">=</span> <span class="n">unquote</span><span class="p">(</span><span class="n">parts</span><span class="o">.</span><span class="n">path</span><span class="p">)</span> <span class="k">if</span> <span class="n">parts</span><span class="o">.</span><span class="n">path</span> <span class="k">else</span> <span class="s2">"/"</span>
+
+<div class="viewcode-block" id="WebdavPath.parts">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.parts">[docs]</a>
+    <span class="nd">@cached_property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">parts</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""A tuple giving access to the path's various components"""</span>
+        <span class="n">parts</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">_replace</span><span class="p">(</span><span class="n">path</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">geturl</span><span class="p">()]</span>
+        <span class="n">path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">path</span> <span class="o">!=</span> <span class="s2">""</span><span class="p">:</span>
+            <span class="n">parts</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"/"</span><span class="p">))</span>
+        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span></div>
+
+
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_client</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">WebdavClient</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">get_webdav_client</span><span class="p">(</span>
+            <span class="n">hostname</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_hostname</span><span class="p">,</span>
+            <span class="n">username</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">username</span><span class="p">,</span>
+            <span class="n">password</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">password</span><span class="p">,</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_generate_path_object</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">webdav_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a path on the same WebDAV server.</span>
+
+<span class="sd">        :param webdav_path: Remote path before URL encoding.</span>
+<span class="sd">        """</span>
+        <span class="c1"># Ensure path starts with /</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">webdav_path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">):</span>
+            <span class="n">webdav_path</span> <span class="o">=</span> <span class="s2">"/"</span> <span class="o">+</span> <span class="n">webdav_path</span>
+
+        <span class="n">new_parts</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">_replace</span><span class="p">(</span>
+            <span class="n">scheme</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_webdav_scheme</span><span class="p">,</span> <span class="n">path</span><span class="o">=</span><span class="n">quote</span><span class="p">(</span><span class="n">webdav_path</span><span class="p">,</span> <span class="n">safe</span><span class="o">=</span><span class="s2">"/"</span><span class="p">)</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">new_parts</span><span class="o">.</span><span class="n">geturl</span><span class="p">())</span>
+
+<div class="viewcode-block" id="WebdavPath.exists">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.exists">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">exists</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Test if the path exists</span>
+
+<span class="sd">        :param followlinks: Ignored for WebDAV (no symlink support)</span>
+<span class="sd">        :returns: True if the path exists, else False</span>
+<span class="sd">        """</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">_webdav_stat</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.getmtime">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.getmtime">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getmtime</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">follow_symlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">float</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get last-modified time of the file on the given path (in Unix timestamp format).</span>
+
+<span class="sd">        :returns: last-modified time</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">stat</span><span class="p">(</span><span class="n">follow_symlinks</span><span class="o">=</span><span class="n">follow_symlinks</span><span class="p">)</span><span class="o">.</span><span class="n">mtime</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.getsize">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.getsize">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getsize</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">follow_symlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get file size on the given file path (in bytes).</span>
+
+<span class="sd">        :returns: File size</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">stat</span><span class="p">(</span><span class="n">follow_symlinks</span><span class="o">=</span><span class="n">follow_symlinks</span><span class="p">)</span><span class="o">.</span><span class="n">size</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.glob">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.glob">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">glob</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">pattern</span><span class="p">,</span> <span class="n">recursive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="s2">"WebdavPath"</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Return path list in ascending alphabetical order,</span>
+<span class="sd">        in which path matches glob pattern</span>
+
+<span class="sd">        :param pattern: Glob the given relative pattern</span>
+<span class="sd">        :param recursive: If False, `**` will not search directory recursively</span>
+<span class="sd">        :param missing_ok: If False and target path doesn't match any file,</span>
+<span class="sd">            raise FileNotFoundError</span>
+<span class="sd">        :returns: A list contains paths match `pathname`</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span>
+            <span class="nb">sorted</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">iglob</span><span class="p">(</span><span class="n">pattern</span><span class="o">=</span><span class="n">pattern</span><span class="p">,</span> <span class="n">recursive</span><span class="o">=</span><span class="n">recursive</span><span class="p">,</span> <span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.glob_stat">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.glob_stat">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">glob_stat</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">pattern</span><span class="p">,</span> <span class="n">recursive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">FileEntry</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Return a list contains tuples of path and file stat,</span>
+<span class="sd">        in ascending alphabetical order, in which path matches glob pattern</span>
+
+<span class="sd">        :param pattern: Glob the given relative pattern</span>
+<span class="sd">        :param recursive: If False, `**` will not search directory recursively</span>
+<span class="sd">        :param missing_ok: If False and target path doesn't match any file,</span>
+<span class="sd">            raise FileNotFoundError</span>
+<span class="sd">        :returns: An iterator contains tuples of path and file stat</span>
+<span class="sd">        """</span>
+        <span class="n">glob_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span>
+        <span class="k">if</span> <span class="n">pattern</span><span class="p">:</span>
+            <span class="n">glob_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">pattern</span><span class="p">)</span><span class="o">.</span><span class="n">path_with_protocol</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">recursive</span><span class="p">:</span>
+            <span class="n">glob_path</span> <span class="o">=</span> <span class="n">replace_recursive_wildcard</span><span class="p">(</span><span class="n">glob_path</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">create_generator</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">FileEntry</span><span class="p">]:</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">has_magic</span><span class="p">(</span><span class="n">glob_path</span><span class="p">):</span>
+                <span class="n">path_obj</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">glob_path</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">path_obj</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+                    <span class="k">yield</span> <span class="n">FileEntry</span><span class="p">(</span>
+                        <span class="n">path_obj</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+                        <span class="n">path_obj</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">,</span>
+                        <span class="n">path_obj</span><span class="o">.</span><span class="n">stat</span><span class="p">(),</span>
+                    <span class="p">)</span>
+                <span class="k">return</span>
+
+            <span class="n">remote_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">glob_path</span><span class="p">)</span><span class="o">.</span><span class="n">_remote_path</span>
+            <span class="n">top_prefix</span><span class="p">,</span> <span class="n">wildcard_part</span> <span class="o">=</span> <span class="n">split_magic</span><span class="p">(</span><span class="n">remote_path</span><span class="p">)</span>
+            <span class="n">search_dir</span> <span class="o">=</span> <span class="n">wildcard_part</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+            <span class="n">recursive_scan</span> <span class="o">=</span> <span class="n">should_recursive_glob</span><span class="p">(</span><span class="n">wildcard_part</span><span class="p">,</span> <span class="n">search_dir</span><span class="p">)</span>
+            <span class="n">compiled_pattern</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">translate</span><span class="p">(</span><span class="n">glob_path</span><span class="p">))</span>
+            <span class="n">root</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_generate_path_object</span><span class="p">(</span><span class="n">top_prefix</span><span class="p">)</span>
+
+            <span class="n">scan_func</span> <span class="o">=</span> <span class="n">_webdav_scan</span> <span class="k">if</span> <span class="n">recursive_scan</span> <span class="k">else</span> <span class="n">_webdav_scandir</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">infos</span> <span class="o">=</span> <span class="n">scan_func</span><span class="p">(</span><span class="n">root</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="n">root</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+            <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+                <span class="k">return</span>
+            <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="n">infos</span><span class="p">:</span>
+                <span class="n">entry</span> <span class="o">=</span> <span class="n">_make_entry</span><span class="p">(</span><span class="n">info</span><span class="p">,</span> <span class="n">root</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="n">root</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+                <span class="n">match_path</span> <span class="o">=</span> <span class="p">(</span>
+                    <span class="n">entry</span><span class="o">.</span><span class="n">path</span> <span class="o">+</span> <span class="s2">"/"</span> <span class="k">if</span> <span class="n">search_dir</span> <span class="ow">and</span> <span class="n">entry</span><span class="o">.</span><span class="n">is_dir</span><span class="p">()</span> <span class="k">else</span> <span class="n">entry</span><span class="o">.</span><span class="n">path</span>
+                <span class="p">)</span>
+                <span class="k">if</span> <span class="n">compiled_pattern</span><span class="o">.</span><span class="n">match</span><span class="p">(</span><span class="n">match_path</span><span class="p">):</span>
+                    <span class="k">yield</span> <span class="n">entry</span>
+
+        <span class="k">return</span> <span class="n">_create_missing_ok_generator</span><span class="p">(</span>
+            <span class="n">create_generator</span><span class="p">(),</span>
+            <span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">,</span>
+            <span class="n">error</span><span class="o">=</span><span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No match any file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">glob_path</span><span class="p">),</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.iglob">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.iglob">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">iglob</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">pattern</span><span class="p">,</span> <span class="n">recursive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="s2">"WebdavPath"</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Return path iterator in ascending alphabetical order,</span>
+<span class="sd">        in which path matches glob pattern</span>
+
+<span class="sd">        :param pattern: Glob the given relative pattern</span>
+<span class="sd">        :param recursive: If False, `**` will not search directory recursively</span>
+<span class="sd">        :param missing_ok: If False and target path doesn't match any file,</span>
+<span class="sd">            raise FileNotFoundError</span>
+<span class="sd">        :returns: An iterator contains paths match `pathname`</span>
+<span class="sd">        """</span>
+        <span class="k">for</span> <span class="n">file_entry</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">glob_stat</span><span class="p">(</span>
+            <span class="n">pattern</span><span class="o">=</span><span class="n">pattern</span><span class="p">,</span>
+            <span class="n">recursive</span><span class="o">=</span><span class="n">recursive</span><span class="p">,</span>
+            <span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="k">yield</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">file_entry</span><span class="o">.</span><span class="n">path</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.is_dir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_dir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_dir</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Test if a path is directory</span>
+
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :returns: True if the path is a directory, else False</span>
+<span class="sd">        """</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">_webdav_stat</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)[</span><span class="s2">"isdir"</span><span class="p">]</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.is_file">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_file">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_file</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Test if a path is file</span>
+
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :returns: True if the path is a file, else False</span>
+<span class="sd">        """</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">return</span> <span class="ow">not</span> <span class="n">_webdav_stat</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)[</span><span class="s2">"isdir"</span><span class="p">]</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.listdir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.listdir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">listdir</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get all contents of given WebDAV path.</span>
+<span class="sd">        The result is in ascending alphabetical order.</span>
+
+<span class="sd">        :returns: All contents in ascending alphabetical order</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">scandir</span><span class="p">()</span> <span class="k">as</span> <span class="n">entries</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">sorted</span><span class="p">([</span><span class="n">entry</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">entries</span><span class="p">])</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.iterdir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.iterdir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">iterdir</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="s2">"WebdavPath"</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get all contents of given WebDAV path.</span>
+
+<span class="sd">        :returns: All contents have in the path.</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">scandir</span><span class="p">()</span> <span class="k">as</span> <span class="n">entries</span><span class="p">:</span>
+            <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">entries</span><span class="p">:</span>
+                <span class="k">yield</span> <span class="bp">self</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">entry</span><span class="o">.</span><span class="n">name</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.load">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.load">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">load</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BinaryIO</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Read all content on specified path and write into memory</span>
+
+<span class="sd">        User should close the BinaryIO manually</span>
+
+<span class="sd">        :returns: Binary stream</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">mode</span><span class="o">=</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="n">f</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">io</span><span class="o">.</span><span class="n">BytesIO</span><span class="p">(</span><span class="n">data</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.mkdir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.mkdir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">mkdir</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="mo">0o777</span><span class="p">,</span> <span class="n">parents</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">exist_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Make a directory on WebDAV</span>
+
+<span class="sd">        :param mode: Ignored for WebDAV</span>
+<span class="sd">        :param parents: If parents is true, any missing parents are created</span>
+<span class="sd">        :param exist_ok: If False and target directory exists, raise FileExistsError</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">exist_ok</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">FileExistsError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"File exists: '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="n">parents</span><span class="p">:</span>
+            <span class="n">parent_path_objects</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">parent_path_object</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parents</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">parent_path_object</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+                    <span class="k">break</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">parent_path_objects</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">parent_path_object</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">parent_path_object</span> <span class="ow">in</span> <span class="n">parent_path_objects</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]:</span>
+                <span class="n">parent_path_object</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">,</span> <span class="n">parents</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">WebDavException</span><span class="p">:</span>
+            <span class="c1"># Catch exception when mkdir concurrently</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+                <span class="k">raise</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.realpath">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.realpath">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">realpath</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the real path of given path</span>
+
+<span class="sd">        :returns: Real path of given path</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_same_backend</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">other</span><span class="p">:</span> <span class="s2">"WebdavPath"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Check if two paths are on the same WebDAV backend"""</span>
+        <span class="k">return</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_hostname</span> <span class="o">==</span> <span class="n">other</span><span class="o">.</span><span class="n">_hostname</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">username</span> <span class="o">==</span> <span class="n">other</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">username</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">password</span> <span class="o">==</span> <span class="n">other</span><span class="o">.</span><span class="n">_urlsplit_parts</span><span class="o">.</span><span class="n">password</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_same_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">path</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Check if path is a WebDAV path"""</span>
+        <span class="k">return</span> <span class="n">is_webdav</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+
+<div class="viewcode-block" id="WebdavPath.rename">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.rename">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">rename</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">recursive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Rename file on WebDAV</span>
+
+<span class="sd">        :param dst_path: Given destination path</span>
+<span class="sd">        :param overwrite: whether or not overwrite file when exists</span>
+<span class="sd">        :param recursive: whether or not rename directory recursively</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_same_protocol</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="s2">"Not a </span><span class="si">%s</span><span class="s2"> path: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">protocol</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">))</span>
+
+        <span class="n">dst_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span><span class="o">.</span><span class="n">rstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">))</span>
+        <span class="n">src_stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">src_stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">recursive</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_same_backend</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">overwrite</span><span class="p">:</span>
+                <span class="n">dst_path</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">move</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="n">overwrite</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">src_stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+                <span class="k">for</span> <span class="n">file_entry</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">scandir</span><span class="p">():</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">file_entry</span><span class="o">.</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">rename</span><span class="p">(</span>
+                        <span class="n">dst_path</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">file_entry</span><span class="o">.</span><span class="n">name</span><span class="p">),</span>
+                        <span class="n">overwrite</span><span class="o">=</span><span class="n">overwrite</span><span class="p">,</span>
+                        <span class="n">recursive</span><span class="o">=</span><span class="n">recursive</span><span class="p">,</span>
+                    <span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">rmdir</span><span class="p">()</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">overwrite</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+                    <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">fsrc</span><span class="p">:</span>
+                        <span class="k">with</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"wb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">fdst</span><span class="p">:</span>
+                            <span class="n">copyfileobj</span><span class="p">(</span><span class="n">fsrc</span><span class="p">,</span> <span class="n">fdst</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">unlink</span><span class="p">()</span>
+
+        <span class="k">return</span> <span class="n">dst_path</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.replace">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.replace">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">replace</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Move file on WebDAV</span>
+
+<span class="sd">        :param dst_path: Given destination path</span>
+<span class="sd">        :param overwrite: whether or not overwrite file when exists</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">rename</span><span class="p">(</span><span class="n">dst_path</span><span class="o">=</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="n">overwrite</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.remove">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.remove">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">remove</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Remove the file or directory on WebDAV</span>
+
+<span class="sd">        :param missing_ok: if False and target file/directory not exists,</span>
+<span class="sd">            raise FileNotFoundError</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">missing_ok</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">return</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">clean</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">missing_ok</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.scan">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scan">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">scan</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Iteratively traverse only files in given directory, in alphabetical order.</span>
+
+<span class="sd">        :param missing_ok: If False and there's no file, raise FileNotFoundError</span>
+<span class="sd">        :returns: A file path generator</span>
+<span class="sd">        """</span>
+        <span class="n">scan_stat_iter</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">scan_stat</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">file_entry</span> <span class="ow">in</span> <span class="n">scan_stat_iter</span><span class="p">:</span>
+            <span class="k">yield</span> <span class="n">file_entry</span><span class="o">.</span><span class="n">path</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.scan_stat">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scan_stat">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">scan_stat</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">FileEntry</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Iteratively traverse only files in given directory, in alphabetical order.</span>
+
+<span class="sd">        :param missing_ok: If False and there's no file, raise FileNotFoundError</span>
+<span class="sd">        :returns: A file path generator yielding FileEntry objects</span>
+<span class="sd">        """</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">create_generator</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">FileEntry</span><span class="p">]:</span>
+            <span class="n">stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stat_or_none</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">stat</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">return</span>
+
+            <span class="k">if</span> <span class="n">stat</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
+                <span class="k">yield</span> <span class="n">FileEntry</span><span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">,</span>
+                    <span class="n">stat</span><span class="p">,</span>
+                <span class="p">)</span>
+                <span class="k">return</span>
+
+            <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="n">_webdav_scan</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">):</span>
+                <span class="n">entry</span> <span class="o">=</span> <span class="n">_make_entry</span><span class="p">(</span><span class="n">info</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">entry</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+                    <span class="k">continue</span>
+                <span class="k">yield</span> <span class="n">entry</span>
+
+        <span class="k">return</span> <span class="n">_create_missing_ok_generator</span><span class="p">(</span>
+            <span class="n">create_generator</span><span class="p">(),</span>
+            <span class="n">missing_ok</span><span class="o">=</span><span class="n">missing_ok</span><span class="p">,</span>
+            <span class="n">error</span><span class="o">=</span><span class="ne">FileNotFoundError</span><span class="p">(</span>
+                <span class="s2">"No match any file in: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span>
+            <span class="p">),</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.scandir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.scandir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">scandir</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ContextIterator</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get all content of given file path.</span>
+
+<span class="sd">        :returns: An iterator contains all contents</span>
+<span class="sd">        """</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stat_or_none</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">stat</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span>
+                <span class="s2">"No such file or directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">NotADirectoryError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Not a directory: '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">create_generator</span><span class="p">():</span>
+            <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="n">_webdav_scandir</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">):</span>
+                <span class="k">yield</span> <span class="n">_make_entry</span><span class="p">(</span><span class="n">info</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">ContextIterator</span><span class="p">(</span><span class="n">create_generator</span><span class="p">())</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.stat">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.stat">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">stat</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">follow_symlinks</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StatResult</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get StatResult of file on WebDAV</span>
+
+<span class="sd">        :returns: StatResult</span>
+<span class="sd">        """</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">info</span> <span class="o">=</span> <span class="n">_webdav_stat</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">_make_stat</span><span class="p">(</span><span class="n">info</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.unlink">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.unlink">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">unlink</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">missing_ok</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Remove the file on WebDAV</span>
+
+<span class="sd">        :param missing_ok: if False and target file not exists, raise FileNotFoundError</span>
+<span class="sd">        """</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stat_or_none</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">stat</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">missing_ok</span><span class="p">:</span>
+                <span class="k">return</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Is a directory: '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">clean</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+        <span class="k">except</span> <span class="n">RemoteResourceNotFound</span><span class="p">:</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">missing_ok</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.walk">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.walk">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">walk</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Generate the file names in a directory tree by walking the tree top-down.</span>
+
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :returns: A 3-tuple generator (root, dirs, files)</span>
+<span class="sd">        """</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stat_or_none</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">stat</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">stat</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
+            <span class="k">return</span>
+
+        <span class="n">stack</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="p">]</span>
+        <span class="k">while</span> <span class="n">stack</span><span class="p">:</span>
+            <span class="n">root_path</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+            <span class="n">dirs</span><span class="p">,</span> <span class="n">files</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+
+            <span class="k">for</span> <span class="n">info</span> <span class="ow">in</span> <span class="n">_webdav_scandir</span><span class="p">(</span><span class="n">root_path</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="n">root_path</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">):</span>
+                <span class="n">entry</span> <span class="o">=</span> <span class="n">_make_entry</span><span class="p">(</span>
+                    <span class="n">info</span><span class="p">,</span> <span class="n">root_path</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="n">root_path</span><span class="o">.</span><span class="n">path_with_protocol</span>
+                <span class="p">)</span>
+                <span class="k">if</span> <span class="n">entry</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+                    <span class="n">dirs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">entry</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">files</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">entry</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
+
+            <span class="n">dirs</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">dirs</span><span class="p">)</span>
+            <span class="n">files</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">files</span><span class="p">)</span>
+
+            <span class="k">yield</span> <span class="n">root_path</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">,</span> <span class="n">dirs</span><span class="p">,</span> <span class="n">files</span>
+
+            <span class="n">stack</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">root_path</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="k">for</span> <span class="n">directory</span> <span class="ow">in</span> <span class="nb">reversed</span><span class="p">(</span><span class="n">dirs</span><span class="p">))</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.resolve">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.resolve">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">resolve</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the absolute path</span>
+
+<span class="sd">        :param strict: Ignored for WebDAV</span>
+<span class="sd">        :return: Absolute path</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.md5">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.md5">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">md5</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">recalculate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Calculate the md5 value of the file</span>
+
+<span class="sd">        :param recalculate: Ignored for WebDAV</span>
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :returns: md5 of file</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+            <span class="n">hash_md5</span> <span class="o">=</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">md5</span><span class="p">()</span>
+            <span class="k">for</span> <span class="n">file_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">listdir</span><span class="p">():</span>
+                <span class="n">chunk</span> <span class="o">=</span> <span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="n">file_name</span><span class="p">)</span>
+                    <span class="o">.</span><span class="n">md5</span><span class="p">(</span><span class="n">recalculate</span><span class="o">=</span><span class="n">recalculate</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
+                    <span class="o">.</span><span class="n">encode</span><span class="p">()</span>
+                <span class="p">)</span>
+                <span class="n">hash_md5</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">hash_md5</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()</span>
+
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">src</span><span class="p">:</span>
+            <span class="n">md5</span> <span class="o">=</span> <span class="n">calculate_md5</span><span class="p">(</span><span class="n">src</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">md5</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.is_symlink">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.is_symlink">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_symlink</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""WebDAV doesn't support symlinks</span>
+
+<span class="sd">        :return: Always False</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="kc">False</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.cwd">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.cwd">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">cwd</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return current working directory (root path)</span>
+
+<span class="sd">        :returns: Root WebDAV path</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_generate_path_object</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.save">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.save">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">save</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">file_object</span><span class="p">:</span> <span class="n">BinaryIO</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Write the opened binary stream to path</span>
+
+<span class="sd">        :param file_object: stream to be read</span>
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">mode</span><span class="o">=</span><span class="s2">"wb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
+            <span class="n">output</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">file_object</span><span class="o">.</span><span class="n">read</span><span class="p">())</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.open">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.open">[docs]</a>
+    <span class="nd">@binary_open</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">open</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">mode</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"rb"</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">max_workers</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">max_buffer_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_MAX_BUFFER_SIZE</span><span class="p">,</span>
+        <span class="n">block_forward</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">block_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_BLOCK_SIZE</span><span class="p">,</span>
+        <span class="n">atomic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IO</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Open a WebDAV file for reading or writing.</span>
+
+<span class="sd">        Read-only handles use a seekable prefetch reader when the server</span>
+<span class="sd">        supports byte ranges. Other requests use an in-memory file handler.</span>
+
+<span class="sd">        :param mode: File mode, such as ``rb`` for binary reads.</span>
+<span class="sd">        :param encoding: Text encoding for text mode.</span>
+<span class="sd">        :param errors: Error handling policy for text mode.</span>
+<span class="sd">        :param max_workers: Private download thread count. The default ``None``</span>
+<span class="sd">            uses the shared thread pool.</span>
+<span class="sd">        :param block_size: Size of each download block in bytes (default 8 MiB).</span>
+<span class="sd">        :param max_buffer_size: Read cache budget in bytes (default 128 MiB).</span>
+<span class="sd">            Zero disables caching and read-ahead.</span>
+<span class="sd">        :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">            If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">            ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">            the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">        :param atomic: Abort pending writes if the context exits with an exception.</span>
+<span class="sd">        :returns: A file-like object in the requested mode.</span>
+<span class="sd">        :raises ValueError: If the mode is unsupported or the window is too large.</span>
+<span class="sd">        """</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stat_or_none</span><span class="p">()</span>
+
+        <span class="k">if</span> <span class="s2">"x"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">and</span> <span class="n">stat</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">FileExistsError</span><span class="p">(</span><span class="s2">"File exists: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">stat</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+        <span class="k">if</span> <span class="s2">"w"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"x"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"a"</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">parent</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">stat</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"rb"</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">_webdav_check_accept_ranges</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">):</span>
+                <span class="n">reader</span> <span class="o">=</span> <span class="n">WebdavPrefetchReader</span><span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span>
+                    <span class="n">client</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span>
+                    <span class="n">content_stat</span><span class="o">=</span><span class="n">stat</span><span class="p">,</span>
+                    <span class="n">block_size</span><span class="o">=</span><span class="n">block_size</span><span class="p">,</span>
+                    <span class="n">max_buffer_size</span><span class="o">=</span><span class="n">max_buffer_size</span><span class="p">,</span>
+                    <span class="n">block_forward</span><span class="o">=</span><span class="n">block_forward</span><span class="p">,</span>
+                    <span class="n">max_retries</span><span class="o">=</span><span class="n">WEBDAV_MAX_RETRY_TIMES</span><span class="p">,</span>
+                    <span class="n">max_workers</span><span class="o">=</span><span class="n">max_workers</span><span class="p">,</span>
+                <span class="p">)</span>
+                <span class="k">if</span> <span class="n">_is_pickle</span><span class="p">(</span><span class="n">reader</span><span class="p">):</span>
+                    <span class="n">reader</span> <span class="o">=</span> <span class="n">io</span><span class="o">.</span><span class="n">BufferedReader</span><span class="p">(</span><span class="n">reader</span><span class="p">)</span>  <span class="c1"># type: ignore</span>
+                <span class="k">return</span> <span class="n">reader</span>
+
+        <span class="k">return</span> <span class="n">WebdavMemoryHandler</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span>
+            <span class="n">mode</span><span class="p">,</span>
+            <span class="n">webdav_client</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="p">,</span>
+            <span class="n">name</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">,</span>
+            <span class="n">atomic</span><span class="o">=</span><span class="n">atomic</span><span class="p">,</span>
+            <span class="n">content_stat</span><span class="o">=</span><span class="n">stat</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.chmod">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.chmod">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">chmod</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mode</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">follow_symlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        WebDAV doesn't support chmod</span>
+
+<span class="sd">        :param mode: Ignored</span>
+<span class="sd">        :param follow_symlinks: Ignored</span>
+<span class="sd">        """</span>
+        <span class="n">_logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">"WebDAV does not support chmod operation"</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.absolute">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.absolute">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">absolute</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"WebdavPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Make the path absolute</span>
+
+<span class="sd">        :returns: Absolute path</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.rmdir">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.rmdir">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">rmdir</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Remove this directory. The directory must be empty.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">listdir</span><span class="p">())</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Directory not empty: '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">clean</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.copy">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.copy">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">copy</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span>
+        <span class="n">callback</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Copy the file to the given destination path.</span>
+
+<span class="sd">        :param dst_path: The destination path</span>
+<span class="sd">        :param callback: Optional callback for progress</span>
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :param overwrite: whether to overwrite existing file</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_same_protocol</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="s2">"Not a </span><span class="si">%s</span><span class="s2"> path: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">protocol</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">))</span>
+        <span class="k">if</span> <span class="nb">str</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">dst_path</span><span class="p">)</span>
+
+        <span class="n">dst_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
+        <span class="n">src_stat</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">src_stat</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">overwrite</span> <span class="ow">and</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">return</span>
+
+        <span class="n">dst_path</span><span class="o">.</span><span class="n">parent</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_same_backend</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span> <span class="o">==</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="n">SameFileError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="si">}</span><span class="s2">' and '</span><span class="si">{</span><span class="n">dst_path</span><span class="o">.</span><span class="n">path</span><span class="si">}</span><span class="s2">' are the same file"</span>
+                <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_client</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">_remote_path</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">callback</span><span class="p">:</span>
+                <span class="n">callback</span><span class="p">(</span><span class="n">src_stat</span><span class="o">.</span><span class="n">size</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">fsrc</span><span class="p">:</span>
+                <span class="k">with</span> <span class="n">dst_path</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"wb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">fdst</span><span class="p">:</span>
+                    <span class="n">copyfileobj</span><span class="p">(</span><span class="n">fsrc</span><span class="p">,</span> <span class="n">fdst</span><span class="p">,</span> <span class="n">callback</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="WebdavPath.sync">
+<a class="viewcode-back" href="../../megfile.webdav_path.html#megfile.webdav_path.WebdavPath.sync">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">sync</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span>
+        <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">force</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Copy file/directory to dst_path</span>
+
+<span class="sd">        :param dst_path: Given destination path</span>
+<span class="sd">        :param followlinks: Ignored for WebDAV</span>
+<span class="sd">        :param force: Sync forcibly</span>
+<span class="sd">        :param overwrite: whether to overwrite existing file</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_same_protocol</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="s2">"Not a </span><span class="si">%s</span><span class="s2"> path: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">protocol</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">))</span>
+
+        <span class="k">for</span> <span class="n">src_file_path</span><span class="p">,</span> <span class="n">dst_file_path</span> <span class="ow">in</span> <span class="n">_webdav_scan_pairs</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">,</span> <span class="n">dst_path</span>
+        <span class="p">):</span>
+            <span class="n">dst_path_obj</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_file_path</span><span class="p">)</span>
+            <span class="n">src_path_obj</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">src_file_path</span><span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">force</span><span class="p">:</span>
+                <span class="k">pass</span>
+            <span class="k">elif</span> <span class="ow">not</span> <span class="n">overwrite</span> <span class="ow">and</span> <span class="n">dst_path_obj</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+                <span class="k">continue</span>
+            <span class="k">elif</span> <span class="n">dst_path_obj</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span> <span class="ow">and</span> <span class="n">is_same_file</span><span class="p">(</span>
+                <span class="n">src_path_obj</span><span class="o">.</span><span class="n">stat</span><span class="p">(),</span> <span class="n">dst_path_obj</span><span class="o">.</span><span class="n">stat</span><span class="p">(),</span> <span class="s2">"copy"</span>
+            <span class="p">):</span>
+                <span class="k">continue</span>
+
+            <span class="n">src_path_obj</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span>
+                <span class="n">dst_file_path</span><span class="p">,</span>
+                <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">,</span>
+                <span class="n">overwrite</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="p">)</span></div>
+</div>
+
+
+
+<span class="nd">@SmartPath</span><span class="o">.</span><span class="n">register</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">WebdavsPath</span><span class="p">(</span><span class="n">WebdavPath</span><span class="p">):</span>
+    <span class="n">protocol</span> <span class="o">=</span> <span class="s2">"webdavs"</span>
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2019, r-eng.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

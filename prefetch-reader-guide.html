@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prefetch reader &mdash; megfile  documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=19f00094" />
+
+  
+  <!--[if lt IE 9]>
+    <script src="_static/js/html5shiv.min.js"></script>
+  <![endif]-->
+  
+        <script src="_static/jquery.js?v=5d32c60e"></script>
+        <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+        <script src="_static/documentation_options.js?v=5929fcd5"></script>
+        <script src="_static/doctools.js?v=9a2dae69"></script>
+        <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Benchmark" href="benchmark.html" />
+    <link rel="prev" title="Glob Pattern" href="advanced/glob.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            megfile
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="readme.html">Getting Started</a></li>
+<li class="toctree-l1"><a class="reference internal" href="path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="windows.html">Windows</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="megfile.html">API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cli.html">Command Line Interface</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="advanced.html">Advanced User Guide</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="advanced/custom_protocol.html">Define Custom Protocol</a></li>
+<li class="toctree-l2"><a class="reference internal" href="advanced/glob.html">Glob Pattern</a></li>
+<li class="toctree-l2 current"><a class="current reference internal" href="#">Prefetch reader</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#block-forward">block_forward</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#block-size">block_size</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#max-buffer-size">max_buffer_size</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#max-workers">max_workers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#benchmark">Benchmark</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#results">Results</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#design">Design</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#how-to-run">How to run</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="benchmark.html">Benchmark</a></li>
+<li class="toctree-l1"><a class="reference internal" href="changelog.html">CHANGELOG</a></li>
+<li class="toctree-l1"><a class="reference external" href="https://github.com/megvii-research/megfile">GitHub</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">megfile</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="advanced.html">Advanced User Guide</a></li>
+      <li class="breadcrumb-item active">Prefetch reader</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/prefetch-reader-guide.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="prefetch-reader">
+<h1>Prefetch reader<a class="headerlink" href="#prefetch-reader" title="Link to this heading"></a></h1>
+<p>For S3, HTTP(S), HDFS and WebDAV, start with <code class="docutils literal notranslate"><span class="pre">smart_open(path,</span> <span class="pre">&quot;rb&quot;)</span></code>.
+You can tune the four parameters below to speed up reads, reduce unnecessary
+downloads or limit memory use. Change one setting at a time and compare
+elapsed time, request count and bytes downloaded for the same workload.</p>
+<section id="block-forward">
+<h2>block_forward<a class="headerlink" href="#block-forward" title="Link to this heading"></a></h2>
+<p>Controls how many blocks the reader fetches ahead of your current position.
+If you’re unsure, omit <code class="docutils literal notranslate"><span class="pre">block_forward</span></code>. The default works well for most
+workloads.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">block_forward=None</span></code> (default) adjusts read-ahead automatically. Use it
+for video playback with occasional seeks or Parquet queries that read
+selected columns.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> fetches up to eight blocks ahead from the first read.
+Try a fixed window for full scans over high-latency connections. If you
+read every page of a 128 MiB PDF like the one in the benchmark, try
+<code class="docutils literal notranslate"><span class="pre">block_forward=15</span></code> to cover all 16 blocks at the default block size.
+A large window can waste bandwidth if you stop early.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">block_forward=0</span></code> disables read-ahead. Try it for small, scattered reads.
+On a cache miss, <code class="docutils literal notranslate"><span class="pre">read()</span></code> and <code class="docutils literal notranslate"><span class="pre">readinto()</span></code> request just the bytes you
+ask for. If the reads are close together, automatic read-ahead can save
+requests.</p></li>
+</ul>
+</section>
+<section id="block-size">
+<h2>block_size<a class="headerlink" href="#block-size" title="Link to this heading"></a></h2>
+<p>Sets the size of each block in bytes. For short previews, try reducing
+the default of 8 MiB to 1 MiB (<code class="docutils literal notranslate"><span class="pre">block_size=1024**2</span></code>). Smaller blocks
+reduce unnecessary downloads but can increase the request count for full scans.</p>
+</section>
+<section id="max-buffer-size">
+<h2>max_buffer_size<a class="headerlink" href="#max-buffer-size" title="Link to this heading"></a></h2>
+<p>Sets the cache size in bytes. The default is 128 MiB. If you revisit the
+same data, keep the file open and allow enough space for the blocks you
+reuse. With <code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code>, the current block and eight blocks ahead
+need at least 72 MiB at the default block size.</p>
+<p>If you only need a file header on S3, try <code class="docutils literal notranslate"><span class="pre">max_buffer_size=0</span></code> to disable
+caching and read-ahead. Opening the file then requests only metadata,
+and <code class="docutils literal notranslate"><span class="pre">read(4096)</span></code> downloads just the first 4 KiB. By default, opening the
+file downloads the first block.</p>
+</section>
+<section id="max-workers">
+<h2>max_workers<a class="headerlink" href="#max-workers" title="Link to this heading"></a></h2>
+<p>Sets the number of download threads for a single reader. By default,
+readers of the same class share eight threads per process. If other
+readers slow down a scan, try <code class="docutils literal notranslate"><span class="pre">max_workers=8</span></code> to give it a private pool.</p>
+</section>
+<section id="benchmark">
+<h2>Benchmark<a class="headerlink" href="#benchmark" title="Link to this heading"></a></h2>
+<p>This guide covers megfile 6.0 and later. The results below compare the
+optimized 6.0 reader with 5.1.</p>
+<section id="results">
+<h3>Results<a class="headerlink" href="#results" title="Link to this heading"></a></h3>
+<iframe id="prefetch-report" src="./prefetch-reader-benchmark.html#embed"
+        title="Prefetch reader benchmark for megfile 5.1 and 6.0"
+        loading="lazy" width="100%" height="640"
+        style="display: block; border: 0; margin-bottom: 24px"></iframe>
+<script>
+  window.addEventListener("message", event => {
+    const frame = document.getElementById("prefetch-report");
+    const height = event.data?.prefetchReportHeight;
+    if (event.source === frame.contentWindow && Number.isFinite(height) && height > 0) {
+      frame.height = height;
+    }
+  });
+</script>
+
+<style>
+  #design table { width: 100%; }
+  #design table :is(th, td) { white-space: normal; padding: 0.5rem; }
+  #how-to-run p code { overflow-wrap: anywhere; }
+  @media (max-width: 480px) {
+    #design table :is(th, td) { padding: 0.3rem; font-size: 0.8rem; }
+  }
+</style></section>
+<section id="design">
+<h3>Design<a class="headerlink" href="#design" title="Link to this heading"></a></h3>
+<p>Compare megfile 5.1 and 6.0 on MinIO with <strong>20 ms added delay and a 10 Gbit/s aggregate bandwidth cap</strong>, 8 MiB blocks, a 128 MiB cache, automatic read-ahead and eight workers.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Reader</p></th>
+<th class="head"><p>Behavior</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>5.1</p></td>
+<td><p>Released megfile 5.1.0 (<code class="docutils literal notranslate"><span class="pre">58e8401</span></code>). The baseline starts with a full window and reduces it as seeks accumulate.</p></td>
+</tr>
+<tr class="row-odd"><td><p>6.0</p></td>
+<td><p>The current source tree. The window grows during sequential reads. Short jumps into successive blocks can grow it to four blocks. After three distant jumps, recent read lengths limit prefetch and allow exact ranges for small, sparse reads.</p></td>
+</tr>
+</tbody>
+</table>
+<p>Each trial runs in a fresh Python process and uses one handle for all reads and revisits. When comparing both versions in one run, the runner alternates which reader goes first across rounds and workloads.</p>
+<p>The bundled report compares both versions on the same files with the same access order and network settings. The PDF trials alternated readers. The other workloads ran separately for each reader, so differences in host load can affect timings.</p>
+<section id="workloads">
+<h4>Workloads<a class="headerlink" href="#workloads" title="Link to this heading"></a></h4>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Format</p></th>
+<th class="head"><p>Size</p></th>
+<th class="head"><p>Sequential read</p></th>
+<th class="head"><p>Random read</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>TXT</p></td>
+<td><p>512 MiB</p></td>
+<td><p>Scan in 256 KiB chunks</p></td>
+<td><p>Read one 4 KiB page in each of 32 blocks</p></td>
+</tr>
+<tr class="row-odd"><td><p>ZIP64</p></td>
+<td><p>512 MiB</p></td>
+<td><p>Extract all 100,000 images</p></td>
+<td><p>Read 32 images, then revisit the first</p></td>
+</tr>
+<tr class="row-even"><td><p>MP4</p></td>
+<td><p>256 MiB each</p></td>
+<td><p>Decode all frames</p></td>
+<td><p>Seek to 80%, 10%, then 60%</p></td>
+</tr>
+<tr class="row-odd"><td><p>Parquet</p></td>
+<td><p>512 MiB</p></td>
+<td><p>Read all 32 row groups</p></td>
+<td><p>Read all groups in a fixed permutation</p></td>
+</tr>
+<tr class="row-even"><td><p>PDF</p></td>
+<td><p>128 MiB</p></td>
+<td><p>Read pages 1 through 64</p></td>
+<td><p>Read pages 1, 48, 7, then 48</p></td>
+</tr>
+</tbody>
+</table>
+<p>Sizes are rounded to the nearest MiB. The 15 workloads use six objects. The access sequences are constants in <code class="docutils literal notranslate"><span class="pre">prefetch_workloads.py</span></code>. The fixture seed affects generated content only.</p>
+<ul class="simple">
+<li><p><strong>TXT</strong> includes a separate 4 KiB preview (<code class="docutils literal notranslate"><span class="pre">head</span></code>). The scan (<code class="docutils literal notranslate"><span class="pre">txt</span></code>) uses <code class="docutils literal notranslate"><span class="pre">readinto</span></code>. The random case (<code class="docutils literal notranslate"><span class="pre">txt-random</span></code>) reads the 32 pages in <code class="docutils literal notranslate"><span class="pre">TXT_RANDOM_PAGES</span></code>.</p></li>
+<li><p><strong>ZIP64</strong> stores uncompressed PPM images. The scan (<code class="docutils literal notranslate"><span class="pre">zip-sequential</span></code>) reads members in archive order. The random case (<code class="docutils literal notranslate"><span class="pre">zip-random</span></code>) follows <code class="docutils literal notranslate"><span class="pre">ZIP_RANDOM_IMAGE_IDS</span></code> and reads the first member again as its 33rd image.</p></li>
+<li><p><strong>MP4</strong> places the index before or after the same encoded video stream. The two scans are <code class="docutils literal notranslate"><span class="pre">mp4-faststart-sequential</span></code> and <code class="docutils literal notranslate"><span class="pre">mp4-tail-sequential</span></code>. The two seek cases (<code class="docutils literal notranslate"><span class="pre">mp4-faststart</span></code> and <code class="docutils literal notranslate"><span class="pre">mp4-tail</span></code>) decode the first frame, then eight frames starting at or after each target.</p></li>
+<li><p><strong>PDF</strong> uses <code class="docutils literal notranslate"><span class="pre">pypdf.PdfReader(stream,</span> <span class="pre">strict=True)</span></code> and <code class="docutils literal notranslate"><span class="pre">reader.pages[i].extract_text()</span></code> for both the scan (<code class="docutils literal notranslate"><span class="pre">pdf-sequential</span></code>) and the jumps (<code class="docutils literal notranslate"><span class="pre">pdf</span></code>). The 128 MiB sample groups all 64 page dictionaries in the first block, followed by the page content streams and a trailing cross-reference table. Each stream contains a unique text marker and an inline grayscale image. Strict mode skips the recovery checks that probe every object header. This layout lets the parser locate pages without reading unrelated content blocks. Results can differ for PDFs with interleaved page dictionaries or when using pypdf’s default settings.</p></li>
+</ul>
+</section>
+<section id="parquet-queries">
+<h4>Parquet queries<a class="headerlink" href="#parquet-queries" title="Link to this heading"></a></h4>
+<p>The table has 16 uncompressed 64-bit integer columns and 32 row groups of 131,072 rows. Row IDs start at zero and increase by one. PyArrow pre-buffering, threaded reads and dictionary encoding are disabled.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Workload</p></th>
+<th class="head"><p>Columns</p></th>
+<th class="head"><p>Row groups</p></th>
+<th class="head"><p>Logical data</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parquet-all</span></code></p></td>
+<td><p>All 16</p></td>
+<td><p>All, in order</p></td>
+<td><p>512 MiB</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">parquet-random</span></code></p></td>
+<td><p>All 16</p></td>
+<td><p>All, shuffled</p></td>
+<td><p>512 MiB</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parquet-columns</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">row_id</span></code>, <code class="docutils literal notranslate"><span class="pre">value</span></code></p></td>
+<td><p>All, in order</p></td>
+<td><p>64 MiB</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">parquet-groups</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">row_id</span></code>, <code class="docutils literal notranslate"><span class="pre">value</span></code></p></td>
+<td><p>First and last</p></td>
+<td><p>4 MiB</p></td>
+</tr>
+</tbody>
+</table>
+<p>The full and shuffled scans differ only in row-group order. Both readers replay the same 32 entries in <code class="docutils literal notranslate"><span class="pre">PARQUET_RANDOM_GROUPS</span></code>, shuffled once with seed 42. Each group appears exactly once.</p>
+<p>Compare the last two queries to isolate the effect of row-group pruning. The filter applies <code class="docutils literal notranslate"><span class="pre">row_id</span> <span class="pre">&lt;</span> <span class="pre">131072</span> <span class="pre">OR</span> <span class="pre">row_id</span> <span class="pre">&gt;=</span> <span class="pre">4063232</span></code> to footer statistics and verifies that only groups 0 and 31 qualify. Logical sizes exclude file metadata and prefetch.</p>
+</section>
+<section id="reported-metrics">
+<h4>Reported metrics<a class="headerlink" href="#reported-metrics" title="Link to this heading"></a></h4>
+<p>The report shows the median of three trials for each version and workload. All 90 trials must match their local SHA-256 references in query order. The checks include MP4 frame timestamps and pixels, PDF page numbers and text, and the selected Parquet values.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Metric</p></th>
+<th class="head"><p>Definition</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Total time (ms)</p></td>
+<td><p>From opening the object through parsing, decoding, hashing, closing and draining background work. Excludes process startup and the local reference run.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Total requests</p></td>
+<td><p>HEAD and GET calls made by the reader, including prefetches and repeated requests.</p></td>
+</tr>
+<tr class="row-even"><td><p>Data downloaded (MiB)</p></td>
+<td><p>Bytes consumed from GET response bodies, including repeated and unused bytes, divided by 1,048,576.</p></td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="how-to-run">
+<h3>How to run<a class="headerlink" href="#how-to-run" title="Link to this heading"></a></h3>
+<p>The benchmark scripts are in <code class="docutils literal notranslate"><span class="pre">scripts/benchmark/s3_prefetch_reader_test/</span></code>. Run the Python commands below from the <strong>repository root</strong>. Use <code class="docutils literal notranslate"><span class="pre">s3_prefetch.py</span></code> to prepare the samples and run the benchmark, then use <code class="docutils literal notranslate"><span class="pre">report.py</span></code> to generate the HTML report.</p>
+<section id="prepare-the-samples">
+<h4>Prepare the samples<a class="headerlink" href="#prepare-the-samples" title="Link to this heading"></a></h4>
+<p>Install megfile in <code class="docutils literal notranslate"><span class="pre">.venv</span></code> and make sure FFmpeg with libx264 is on PATH. The examples use the same Python environment and benchmark scripts for both source trees.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">py</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.venv/bin/python"</span>
+<span class="nv">bench</span><span class="o">=</span>scripts.benchmark.s3_prefetch_reader_test
+<span class="nv">work</span><span class="o">=</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span>
+<span class="nv">samples</span><span class="o">=</span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/samples"</span>
+mkdir<span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/baseline"</span>
+git<span class="w"> </span>archive<span class="w"> </span>58e8401<span class="w"> </span>megfile<span class="w"> </span><span class="p">|</span><span class="w"> </span>tar<span class="w"> </span>-x<span class="w"> </span>-C<span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/baseline"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">numpy</span><span class="o">==</span><span class="m">1</span>.26.4<span class="w"> </span><span class="nv">pyarrow</span><span class="o">==</span><span class="m">18</span>.1.0<span class="w"> </span><span class="nv">av</span><span class="o">==</span><span class="m">16</span>.1.0<span class="w"> </span><span class="nv">pypdf</span><span class="o">==</span><span class="m">6</span>.1.1
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$bench</span><span class="s2">.s3_prefetch"</span><span class="w"> </span>prepare<span class="w"> </span><span class="s2">"</span><span class="nv">$samples</span><span class="s2">"</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">42</span>
+</pre></div>
+</div>
+</section>
+<section id="configure-minio">
+<h4>Configure MinIO<a class="headerlink" href="#configure-minio" title="Link to this heading"></a></h4>
+<p>Run MinIO in a dedicated bridge-network container with <code class="docutils literal notranslate"><span class="pre">tc</span></code> and <code class="docutils literal notranslate"><span class="pre">NET_ADMIN</span></code>. Run the client on the host. Apply the following commands <strong>inside the MinIO container</strong> to its outbound interface before measuring any reader.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>tc<span class="w"> </span>qdisc<span class="w"> </span>replace<span class="w"> </span>dev<span class="w"> </span>eth0<span class="w"> </span>root<span class="w"> </span>netem<span class="w"> </span>limit<span class="w"> </span><span class="m">10000</span><span class="w"> </span>delay<span class="w"> </span>20ms<span class="w"> </span>rate<span class="w"> </span>10gbit
+tc<span class="w"> </span>qdisc<span class="w"> </span>show<span class="w"> </span>dev<span class="w"> </span>eth0
+</pre></div>
+</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">AWS_ENDPOINT_URL_S3</span></code> and the MinIO credentials in the benchmark shell. Upload all six files under their original names to one bucket prefix. Keep the local copies for verification. The bandwidth cap applies to all connections together. Actual throughput depends on the host.</p>
+</section>
+<section id="compare-versions-and-generate-html">
+<h4>Compare versions and generate HTML<a class="headerlink" href="#compare-versions-and-generate-html" title="Link to this heading"></a></h4>
+<p>Set <code class="docutils literal notranslate"><span class="pre">prefix</span></code> to the S3 URI of the uploaded samples. The runner checks which source tree each process imported. Its JSON Lines output contains one record per verified trial.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">prefix</span><span class="o">=</span>s3://bucket/prefetch-samples
+<span class="nv">MEGFILE_READER_LAZY_PREFETCH</span><span class="o">=</span><span class="nb">false</span><span class="w"> </span><span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$bench</span><span class="s2">.s3_prefetch"</span><span class="w"> </span>run<span class="w"> </span><span class="s2">"</span><span class="nv">$samples</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--s3-prefix<span class="w"> </span><span class="s2">"</span><span class="nv">$prefix</span><span class="s2">"</span><span class="w"> </span>--baseline<span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/baseline"</span><span class="w"> </span>--repeat<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/trials.jsonl"</span>
+<span class="s2">"</span><span class="nv">$py</span><span class="s2">"</span><span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$bench</span><span class="s2">.report"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/trials.jsonl"</span><span class="w"> </span>--output<span class="w"> </span><span class="s2">"</span><span class="nv">$work</span><span class="s2">/report.html"</span>
+</pre></div>
+</div>
+<p>The report generator embeds the medians in a standalone copy of <code class="docutils literal notranslate"><span class="pre">docs/prefetch-reader-benchmark.html</span></code>. Omit <code class="docutils literal notranslate"><span class="pre">--output</span></code> to refresh the bundled report. It rejects missing or duplicate trials and mismatched digests.</p>
+<p>For a focused check, pass workload names such as <code class="docutils literal notranslate"><span class="pre">--workload</span> <span class="pre">parquet-all</span> <span class="pre">parquet-random</span></code> to <code class="docutils literal notranslate"><span class="pre">run</span></code>. Omit <code class="docutils literal notranslate"><span class="pre">--baseline</span></code> to measure 6.0 alone. The HTML report requires both readers and all 15 workloads. After the run, remove the queue inside the dedicated container with <code class="docutils literal notranslate"><span class="pre">tc</span> <span class="pre">qdisc</span> <span class="pre">del</span> <span class="pre">dev</span> <span class="pre">eth0</span> <span class="pre">root</span></code>.</p>
+</section>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="advanced/glob.html" class="btn btn-neutral float-left" title="Glob Pattern" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="benchmark.html" class="btn btn-neutral float-right" title="Benchmark" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2019, r-eng.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -48,6 +48,7 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
 <li class="toctree-l1 current"><a class="reference internal" href="megfile.html">API Reference</a><ul class="current">
 <li class="toctree-l2 current"><a class="current reference internal" href="#">megfile.smart module</a><ul>
@@ -607,16 +608,24 @@ errors are to be handled—this cannot be used in binary mode.</p></li>
 <li><p><strong>buffering</strong> – buffering is an optional integer used to
 set the buffering policy. Only be used when support.</p></li>
 <li><p><strong>followlinks</strong> – follow symbolic link, default <cite>False</cite>. Only be used when support</p></li>
-<li><p><strong>s3_open_func</strong> – Function used to open s3_url. Require the function includes
-2 necessary parameters, file path and mode. only be used in s3 path.</p></li>
-<li><p><strong>max_workers</strong> – Max download / upload thread number, <cite>None</cite> by default,
-will use global thread pool with 8 threads. Only be used in s3, http, hdfs.</p></li>
-<li><p><strong>max_buffer_size</strong> – Max cached buffer size in memory, 128MB by default.
-Set to <cite>0</cite> will disable cache. Only be used in s3, http, hdfs.</p></li>
-<li><p><strong>block_forward</strong> – How many blocks of data cached from offset position, only for
-read mode. Only be used in s3, http, hdfs.</p></li>
-<li><p><strong>block_size</strong> – Size of single block. Each block will be uploaded by single
-thread. Only be used in s3, http, hdfs.</p></li>
+<li><p><strong>s3_open_func</strong> – S3 opener accepting a path and mode. The default
+<a class="reference internal" href="megfile.s3_path.html#megfile.s3_path.s3_buffered_open" title="megfile.s3_path.s3_buffered_open"><code class="xref py py-func docutils literal notranslate"><span class="pre">s3_buffered_open()</span></code></a> supports read-ahead and
+optional cache sharing. Other openers may accept fewer options.</p></li>
+<li><p><strong>max_workers</strong> – Private transfer thread count. By default, prefetch
+readers share a pool of eight threads per reader class and process.</p></li>
+<li><p><strong>max_buffer_size</strong> – Buffer budget in bytes. Prefetch readers default
+to 128 MiB. Set to <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable caching and read-ahead.</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead for S3, HTTP(S), HDFS and WebDAV adjusts
+automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>). If you know you will read sequentially,
+pass a positive integer to skip gradual growth and use a fixed window
+from the first read. With the default eight workers, try <code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code>.
+The cache must then hold the current block and eight blocks ahead
+(at least 72 MiB with 8 MiB blocks). Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
+<li><p><strong>block_size</strong> – Transfer block size in bytes. Prefetch readers default
+to 8 MiB per block.</p></li>
+<li><p><strong>share_cache_key</strong> – Optional S3 cache group. Readers in the same thread
+with the same key and byte budget can reuse downloads while keeping
+independent positions.</p></li>
 <li><p><strong>buffered</strong> – If you are operating pickle file without .pkl or .pickle extension,
 please set this to True to avoid the performance issue.</p></li>
 </ul>

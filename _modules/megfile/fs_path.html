@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -104,6 +105,8 @@
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.compare</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_same_file</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.compat</span><span class="w"> </span><span class="kn">import</span> <span class="n">fspath</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.compat.local_uri</span><span class="w"> </span><span class="kn">import</span> <span class="n">file_uri</span><span class="p">,</span> <span class="n">local_path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.fnmatch</span><span class="w"> </span><span class="kn">import</span> <span class="n">_compile_pattern</span><span class="p">,</span> <span class="n">_normalize_path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.glob</span><span class="w"> </span><span class="kn">import</span> <span class="n">iglob</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.joinpath</span><span class="w"> </span><span class="kn">import</span> <span class="n">path_join</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">megfile.lib.url</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_url_scheme</span>
@@ -185,23 +188,24 @@
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_fs_rename_file</span><span class="p">(</span>
     <span class="n">src_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    rename file on fs</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Move a local entry, creating its destination directory if needed.</span>
 
 <span class="sd">    :param src_path: Given path</span>
 <span class="sd">    :param dst_path: Given destination path</span>
 <span class="sd">    :param overwrite: whether or not overwrite file when exists</span>
+<span class="sd">    :returns: False if an existing destination prevented the move.</span>
 <span class="sd">    """</span>
     <span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span> <span class="o">=</span> <span class="n">fspath</span><span class="p">(</span><span class="n">src_path</span><span class="p">),</span> <span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="ow">not</span> <span class="n">overwrite</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
-        <span class="k">return</span>
+        <span class="k">return</span> <span class="kc">False</span>
 
     <span class="n">dst_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">dst_dir</span> <span class="ow">and</span> <span class="n">dst_dir</span> <span class="o">!=</span> <span class="s2">"."</span><span class="p">:</span>
         <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">dst_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="n">shutil</span><span class="o">.</span><span class="n">move</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">)</span>
+    <span class="k">return</span> <span class="kc">True</span>
 
 
 <div class="viewcode-block" id="FSPath">
@@ -218,8 +222,9 @@
         <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">other_paths</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
                 <span class="n">path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="o">*</span><span class="n">other_paths</span><span class="p">)</span>
-            <span class="n">path</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">path</span> <span class="o">=</span> <span class="n">path</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">path</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">path</span> <span class="o">=</span> <span class="n">path</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_check_int_path</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
@@ -229,23 +234,32 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_check_int_path</span><span class="p">()</span>
         <span class="k">return</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">normpath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span>  <span class="c1"># pyre-ignore[6]</span>
 
+<div class="viewcode-block" id="FSPath.root">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.root">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">root</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">return</span> <span class="s2">"/"</span>
-        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">root</span>  <span class="c1"># pyre-ignore[6]</span>
+        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">root</span>  <span class="c1"># pyre-ignore[6]</span></div>
 
+
+<div class="viewcode-block" id="FSPath.anchor">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.anchor">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">anchor</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">return</span> <span class="s2">"/"</span>
-        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">anchor</span>  <span class="c1"># pyre-ignore[6]</span>
+        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">anchor</span>  <span class="c1"># pyre-ignore[6]</span></div>
 
+
+<div class="viewcode-block" id="FSPath.drive">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.drive">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">drive</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">return</span> <span class="s2">""</span>
-        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">drive</span>  <span class="c1"># pyre-ignore[6]</span>
+        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">drive</span>  <span class="c1"># pyre-ignore[6]</span></div>
+
 
 <div class="viewcode-block" id="FSPath.from_uri">
 <a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.from_uri">[docs]</a>
@@ -254,16 +268,18 @@
         <span class="k">return</span> <span class="bp">cls</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span></div>
 
 
+<div class="viewcode-block" id="FSPath.path_with_protocol">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.path_with_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_with_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
 <span class="w">        </span><span class="sd">"""Return path with protocol, like file:///root"""</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>
-        <span class="n">protocol_prefix</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">protocol</span> <span class="o">+</span> <span class="s2">"://"</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="n">protocol_prefix</span><span class="p">):</span>  <span class="c1"># pyre-ignore[16]</span>
-            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>  <span class="c1"># pyre-ignore[7]</span>
-        <span class="k">return</span> <span class="n">protocol_prefix</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>  <span class="c1"># pyre-ignore[58]</span>
+        <span class="k">return</span> <span class="n">file_uri</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">)</span></div>
 
+
+<div class="viewcode-block" id="FSPath.path_without_protocol">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.path_without_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_without_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -272,7 +288,8 @@
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>
-        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">path_without_protocol</span>
+        <span class="k">return</span> <span class="n">local_path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">)</span></div>
+
 
 <div class="viewcode-block" id="FSPath.is_absolute">
 <a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.is_absolute">[docs]</a>
@@ -443,8 +460,8 @@
         <span class="p">):</span>
             <span class="k">yield</span> <span class="n">FileEntry</span><span class="p">(</span>
                 <span class="n">path_obj</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
-                <span class="n">path_obj</span><span class="o">.</span><span class="n">path</span><span class="p">,</span>  <span class="c1"># pyre-ignore[6]</span>
-                <span class="n">_make_stat</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">lstat</span><span class="p">(</span><span class="n">path_obj</span><span class="o">.</span><span class="n">path</span><span class="p">)),</span>  <span class="c1"># pyre-ignore[6]</span>
+                <span class="n">path_obj</span><span class="o">.</span><span class="n">path</span><span class="p">,</span>
+                <span class="n">_make_stat</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">lstat</span><span class="p">(</span><span class="n">path_obj</span><span class="o">.</span><span class="n">path</span><span class="p">)),</span>
             <span class="p">)</span></div>
 
 
@@ -620,6 +637,21 @@
         <span class="k">return</span> <span class="n">fspath</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">realpath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">))</span>  <span class="c1"># pyre-ignore[6]</span></div>
 
 
+<div class="viewcode-block" id="FSPath.relative_to">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.relative_to">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">relative_to</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">other</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"FSPath"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the path relative to a local ancestor.</span>
+
+<span class="sd">        :param other: One or more components of the ancestor path.</span>
+<span class="sd">        :raises ValueError: If the paths have different anchors or are unrelated.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">other</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"need at least one argument"</span><span class="p">)</span>
+        <span class="n">base</span> <span class="o">=</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="o">*</span><span class="p">(</span><span class="n">local_path</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">part</span><span class="p">))</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">other</span><span class="p">))</span>
+        <span class="n">relative</span> <span class="o">=</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="bp">self</span><span class="p">))</span><span class="o">.</span><span class="n">relative_to</span><span class="p">(</span><span class="n">base</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">relative</span><span class="p">)</span> <span class="k">if</span> <span class="n">relative</span><span class="o">.</span><span class="n">parts</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span></div>
+
+
 <div class="viewcode-block" id="FSPath.relpath">
 <a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.relpath">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">relpath</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
@@ -632,7 +664,7 @@
         <span class="k">return</span> <span class="n">fspath</span><span class="p">(</span>
             <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">relpath</span><span class="p">(</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span>  <span class="c1"># pyre-ignore[6]</span>
-                <span class="n">start</span><span class="o">=</span><span class="n">start</span><span class="p">,</span>
+                <span class="n">start</span><span class="o">=</span><span class="n">local_path</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">start</span><span class="p">))</span> <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="p">)</span></div>
 
@@ -652,15 +684,23 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_check_int_path</span><span class="p">()</span>
 
         <span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span> <span class="o">=</span> <span class="n">fspath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">),</span> <span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isfile</span><span class="p">(</span><span class="n">src_path</span><span class="p">):</span>
-            <span class="n">_fs_rename_file</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="n">overwrite</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">src_path</span><span class="p">):</span>
-                <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">src_path</span><span class="p">)</span>
-            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">src_path</span><span class="p">):</span>
             <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="s2">"No such file: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">recursive</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">src_path</span><span class="p">):</span>
             <span class="k">raise</span> <span class="ne">IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_with_protocol</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">samestat</span><span class="p">(</span>
+            <span class="n">os</span><span class="o">.</span><span class="n">lstat</span><span class="p">(</span><span class="n">src_path</span><span class="p">),</span> <span class="n">os</span><span class="o">.</span><span class="n">lstat</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="c1"># A case-only rename may still need to update the directory entry.</span>
+            <span class="k">if</span> <span class="n">src_path</span> <span class="o">!=</span> <span class="n">dst_path</span><span class="p">:</span>
+                <span class="n">os</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">)</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isfile</span><span class="p">(</span><span class="n">src_path</span><span class="p">):</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">_fs_rename_file</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">dst_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="n">overwrite</span><span class="p">):</span>
+                <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">src_path</span><span class="p">)</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
 
         <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 
@@ -709,7 +749,7 @@
         <span class="k">if</span> <span class="n">missing_ok</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
             <span class="k">return</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
-            <span class="n">shutil</span><span class="o">.</span><span class="n">rmtree</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span>  <span class="c1"># pyre-ignore[6]</span>
+            <span class="n">shutil</span><span class="o">.</span><span class="n">rmtree</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">os</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span>  <span class="c1"># pyre-ignore[6]</span></div>
 
@@ -958,16 +998,19 @@
         <span class="n">dst_path</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span>
         <span class="n">callback</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-    <span class="p">):</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Copy data from a path or an open file descriptor to a destination file.</span>
+
+<span class="sd">        :param dst_path: Destination file path.</span>
+<span class="sd">        :param callback: Optional progress callback receiving the bytes copied.</span>
+<span class="sd">        :param followlinks: Follow symbolic links when copying a path.</span>
+<span class="sd">        """</span>
+        <span class="n">src_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
             <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">),</span> <span class="s2">"wb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">fdst</span><span class="p">:</span>
-                <span class="n">copyfd</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="n">fdst</span><span class="p">,</span> <span class="n">callback</span><span class="p">)</span>
+                <span class="n">copyfd</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">fdst</span><span class="p">,</span> <span class="n">callback</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">shutil</span><span class="o">.</span><span class="n">copy2</span><span class="p">(</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span>  <span class="c1"># pyre-ignore[6]</span>
-                <span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">),</span>
-                <span class="n">follow_symlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">,</span>
-            <span class="p">)</span>
+            <span class="n">shutil</span><span class="o">.</span><span class="n">copy2</span><span class="p">(</span><span class="n">src_path</span><span class="p">,</span> <span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">),</span> <span class="n">follow_symlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
 
             <span class="c1"># After python3.8, patch `shutil.copyfile` is not a good way,</span>
             <span class="c1"># because `shutil.copy2` will not call it in some cases.</span>
@@ -982,7 +1025,7 @@
         <span class="n">callback</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[[</span><span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">followlinks</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
         <span class="n">overwrite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-    <span class="p">):</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""File copy on file system</span>
 <span class="sd">        Copy content (excluding meta date) of file on `src_path` to `dst_path`.</span>
 <span class="sd">        `dst_path` must be a complete file name</span>
@@ -1005,25 +1048,20 @@
 <span class="sd">        :param followlinks: False if regard symlink as file, else True</span>
 <span class="sd">        :param overwrite: whether or not overwrite file when exists, default is True</span>
 <span class="sd">        """</span>
-        <span class="n">dst_path</span> <span class="o">=</span> <span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">overwrite</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">((</span><span class="n">dst_path</span><span class="p">)):</span>
+        <span class="n">dst_path</span> <span class="o">=</span> <span class="n">local_path</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="n">dst_path</span><span class="p">))</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">overwrite</span> <span class="ow">and</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dst_path</span><span class="p">):</span>
             <span class="k">return</span>
 
-        <span class="k">try</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_copyfile</span><span class="p">(</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
-        <span class="k">except</span> <span class="ne">FileNotFoundError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
-            <span class="c1"># Prevent the dst_path directory from being created when src_path does not</span>
-            <span class="c1"># exist</span>
-            <span class="n">dst_parent_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
-            <span class="k">if</span> <span class="p">(</span>
-                <span class="n">dst_parent_dir</span>
-                <span class="ow">and</span> <span class="n">dst_parent_dir</span> <span class="o">!=</span> <span class="s2">"."</span>
-                <span class="ow">and</span> <span class="n">error</span><span class="o">.</span><span class="n">filename</span> <span class="ow">in</span> <span class="p">(</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">dst_parent_dir</span><span class="p">)</span>
-            <span class="p">):</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">from_path</span><span class="p">(</span><span class="n">dst_parent_dir</span><span class="p">)</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">_copyfile</span><span class="p">(</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span>
-            <span class="k">else</span><span class="p">:</span>
-                <span class="k">raise</span></div>
+        <span class="n">dst_parent</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">dst_path</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">dst_parent</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">""</span><span class="p">,</span> <span class="s2">"."</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dst_parent</span><span class="p">):</span>
+            <span class="n">source</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span>
+            <span class="n">from_fd</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span>
+            <span class="n">mode</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">stat</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">follow_symlinks</span><span class="o">=</span><span class="n">from_fd</span> <span class="ow">or</span> <span class="n">followlinks</span><span class="p">)</span><span class="o">.</span><span class="n">st_mode</span>
+            <span class="c1"># Let copy2 report directories and named pipes before creating anything.</span>
+            <span class="k">if</span> <span class="n">from_fd</span> <span class="ow">or</span> <span class="ow">not</span> <span class="p">(</span><span class="n">stat_isdir</span><span class="p">(</span><span class="n">mode</span><span class="p">)</span> <span class="ow">or</span> <span class="n">stat_isfifo</span><span class="p">(</span><span class="n">mode</span><span class="p">)):</span>
+                <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">dst_parent</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_copyfile</span><span class="p">(</span><span class="n">dst_path</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="n">followlinks</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="FSPath.sync">
@@ -1181,17 +1219,16 @@
         <span class="n">atomic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IO</span><span class="p">:</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span>
-            <span class="s2">"w"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"x"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"a"</span> <span class="ow">in</span> <span class="n">mode</span>
-        <span class="p">):</span>
-            <span class="n">FSPath</span><span class="p">(</span>
-                <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span>  <span class="c1"># pyre-ignore[6]</span>
-                <span class="p">)</span>
-            <span class="p">)</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="w">        </span><span class="sd">"""Open a local path or file descriptor, creating parent directories for writes.</span>
+
+<span class="sd">        :raises TypeError: If an atomic write targets a file descriptor.</span>
+<span class="sd">        """</span>
+        <span class="n">path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="s2">"w"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"x"</span> <span class="ow">in</span> <span class="n">mode</span> <span class="ow">or</span> <span class="s2">"a"</span> <span class="ow">in</span> <span class="n">mode</span><span class="p">):</span>
+            <span class="n">FSPath</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">path</span><span class="p">))</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">atomic</span> <span class="ow">and</span> <span class="n">mode</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"r"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">):</span>
-            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="nb">int</span><span class="p">):</span>
                 <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"atomic is not supported for file descriptor path"</span><span class="p">)</span>
 
             <span class="n">fs_func</span> <span class="o">=</span> <span class="n">FSFuncForAtomic</span><span class="p">(</span>
@@ -1202,7 +1239,7 @@
                 <span class="n">unlink</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">unlink</span><span class="p">,</span>
             <span class="p">)</span>
             <span class="k">return</span> <span class="n">WrapAtomic</span><span class="p">(</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span>
+                <span class="n">path</span><span class="p">,</span>
                 <span class="n">mode</span><span class="p">,</span>
                 <span class="n">fs_func</span><span class="p">,</span>
                 <span class="n">buffering</span><span class="o">=</span><span class="n">buffering</span><span class="p">,</span>
@@ -1213,7 +1250,7 @@
             <span class="p">)</span>
 
         <span class="k">return</span> <span class="n">io</span><span class="o">.</span><span class="n">open</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">,</span>
+            <span class="n">path</span><span class="p">,</span>
             <span class="n">mode</span><span class="p">,</span>
             <span class="n">buffering</span><span class="o">=</span><span class="n">buffering</span><span class="p">,</span>
             <span class="n">encoding</span><span class="o">=</span><span class="n">encoding</span><span class="p">,</span>
@@ -1223,13 +1260,37 @@
         <span class="p">)</span></div>
 
 
+<div class="viewcode-block" id="FSPath.parts">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.parts">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">parts</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        A tuple giving access to the path’s various components</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_check_int_path</span><span class="p">()</span>
-        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">parts</span>  <span class="c1"># pyre-ignore[6]</span>
+        <span class="k">return</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)</span><span class="o">.</span><span class="n">parts</span>  <span class="c1"># pyre-ignore[6]</span></div>
+
+
+<div class="viewcode-block" id="FSPath.match">
+<a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.match">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">match</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pattern</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Match a local path using native case and separator rules.</span>
+
+<span class="sd">        :param pattern: A glob for a path suffix, a full path, or a file URI.</span>
+<span class="sd">        :returns: Whether the path matches the pattern.</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_check_int_path</span><span class="p">()</span>
+        <span class="n">match</span> <span class="o">=</span> <span class="n">_compile_pattern</span><span class="p">(</span><span class="n">_normalize_path</span><span class="p">(</span><span class="n">pattern</span><span class="p">))</span>
+        <span class="n">path</span> <span class="o">=</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">PurePath</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">normcase</span><span class="p">(</span><span class="n">fspath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">path_without_protocol</span><span class="p">)))</span>
+        <span class="n">native</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">as_posix</span><span class="p">()</span>
+        <span class="n">uri</span> <span class="o">=</span> <span class="n">_normalize_path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">as_uri</span><span class="p">())</span>
+        <span class="k">if</span> <span class="n">match</span><span class="p">(</span><span class="n">native</span><span class="p">)</span> <span class="ow">or</span> <span class="n">match</span><span class="p">(</span><span class="n">uri</span><span class="p">):</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="c1"># A rooted Windows pattern can omit the drive or UNC share.</span>
+        <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">drive</span> <span class="ow">and</span> <span class="n">match</span><span class="p">(</span><span class="n">native</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">drive</span><span class="p">)</span> <span class="p">:]):</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="k">return</span> <span class="nb">any</span><span class="p">(</span><span class="n">match</span><span class="p">(</span><span class="s2">"/"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">parts</span><span class="p">[</span><span class="n">i</span><span class="p">:]))</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">parts</span><span class="p">)))</span></div>
+
 
 <div class="viewcode-block" id="FSPath.chmod">
 <a class="viewcode-back" href="../../megfile.fs_path.html#megfile.fs_path.FSPath.chmod">[docs]</a>

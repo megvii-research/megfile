@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -82,6 +83,7 @@
 <span></span><span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">posixpath</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">deque</span>
@@ -936,7 +938,7 @@
         <span class="n">s3_pathname</span> <span class="o">=</span> <span class="n">replace_recursive_wildcard</span><span class="p">(</span><span class="n">s3_pathname</span><span class="p">)</span>
     <span class="n">protocol</span><span class="p">,</span> <span class="n">profile_name</span> <span class="o">=</span> <span class="n">_parse_s3_url_profile</span><span class="p">(</span><span class="n">s3_pathname</span><span class="p">)</span>
     <span class="n">top_prefix</span><span class="p">,</span> <span class="n">wildcard_part</span> <span class="o">=</span> <span class="n">split_magic</span><span class="p">(</span><span class="n">s3_pathname</span><span class="p">)</span>
-    <span class="n">top_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">top_prefix</span><span class="p">)</span> <span class="k">if</span> <span class="n">wildcard_part</span> <span class="k">else</span> <span class="n">top_prefix</span>
+    <span class="n">top_dir</span> <span class="o">=</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">top_prefix</span><span class="p">)</span> <span class="k">if</span> <span class="n">wildcard_part</span> <span class="k">else</span> <span class="n">top_prefix</span>
     <span class="n">search_dir</span> <span class="o">=</span> <span class="n">wildcard_part</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
     <span class="n">recursive_scan</span> <span class="o">=</span> <span class="n">should_recursive_glob</span><span class="p">(</span><span class="n">wildcard_part</span><span class="p">,</span> <span class="n">search_dir</span><span class="p">)</span>
 
@@ -968,7 +970,7 @@
                         <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">):</span>
                             <span class="k">continue</span>
                         <span class="k">yield</span> <span class="n">FileEntry</span><span class="p">(</span><span class="n">S3Path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">_make_stat</span><span class="p">(</span><span class="n">content</span><span class="p">))</span>
-                    <span class="n">dirname</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+                    <span class="n">dirname</span> <span class="o">=</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
                     <span class="k">while</span> <span class="n">dirname</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">dirnames</span> <span class="ow">and</span> <span class="n">dirname</span> <span class="o">!=</span> <span class="n">top_dir</span><span class="p">:</span>
                         <span class="c1"># TODO: optimize memory usage and file path order</span>
                         <span class="n">dirnames</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">dirname</span><span class="p">)</span>
@@ -977,12 +979,12 @@
                             <span class="k">yield</span> <span class="n">FileEntry</span><span class="p">(</span>
                                 <span class="n">S3Path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">StatResult</span><span class="p">(</span><span class="n">isdir</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
                             <span class="p">)</span>
-                        <span class="n">dirname</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">dirname</span><span class="p">)</span>
+                        <span class="n">dirname</span> <span class="o">=</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">dirname</span><span class="p">)</span>
                 <span class="k">for</span> <span class="n">common_prefix</span> <span class="ow">in</span> <span class="n">resp</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"CommonPrefixes"</span><span class="p">,</span> <span class="p">[]):</span>
                     <span class="n">path</span> <span class="o">=</span> <span class="n">_s3_path_join</span><span class="p">(</span>
                         <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">protocol</span><span class="si">}</span><span class="s2">://"</span><span class="p">,</span> <span class="n">bucket</span><span class="p">,</span> <span class="n">common_prefix</span><span class="p">[</span><span class="s2">"Prefix"</span><span class="p">]</span>
                     <span class="p">)</span>
-                    <span class="n">dirname</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+                    <span class="n">dirname</span> <span class="o">=</span> <span class="n">posixpath</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
                     <span class="k">if</span> <span class="n">dirname</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">dirnames</span> <span class="ow">and</span> <span class="n">dirname</span> <span class="o">!=</span> <span class="n">top_dir</span><span class="p">:</span>
                         <span class="n">dirnames</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">dirname</span><span class="p">)</span>
                         <span class="n">path</span> <span class="o">=</span> <span class="n">dirname</span> <span class="o">+</span> <span class="s2">"/"</span> <span class="k">if</span> <span class="n">search_dir</span> <span class="k">else</span> <span class="n">dirname</span>
@@ -1070,30 +1072,24 @@
     <span class="n">max_workers</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">block_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_BLOCK_SIZE</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">S3PrefetchReader</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Open a asynchronous prefetch reader, to support fast sequential</span>
-<span class="sd">    read and random read</span>
+<span class="w">    </span><span class="sd">"""Open a seekable S3 reader with automatic read-ahead.</span>
 
-<span class="sd">    .. note ::</span>
+<span class="sd">    By default, opening fetches the first block. For a sequential scan, use</span>
+<span class="sd">    :func:`s3_buffered_open` with ``block_forward=8``, for example, to skip gradual</span>
+<span class="sd">    growth and use a fixed window on the first read. That opener also accepts</span>
+<span class="sd">    ``max_buffer_size``.</span>
 
-<span class="sd">        User should make sure that reader / writer are closed correctly</span>
-
-<span class="sd">        Supports context manager</span>
-
-<span class="sd">        Some parameter setting may perform well: max_workers=10 or 20,</span>
-<span class="sd">        block_size=8 or 16 MB, default value None means using global thread pool</span>
-
-<span class="sd">    :param s3_url: s3 path</span>
-<span class="sd">    :param mode: only support "r" or "rb"</span>
-<span class="sd">    :param encoding: encoding is the name of the encoding used to decode or encode</span>
-<span class="sd">        the file. This should only be used in text mode.</span>
-<span class="sd">    :param errors: errors is an optional string that specifies how encoding and</span>
-<span class="sd">        decoding errors are to be handled—this cannot be used in binary mode.</span>
-<span class="sd">    :param followlinks: follow symbolic link, default `False`</span>
-<span class="sd">    :param max_workers: Max download thread number, `None` by default</span>
-<span class="sd">    :param block_size: Max data size downloaded by each thread, in bytes,</span>
-<span class="sd">        8MB by default</span>
-<span class="sd">    :returns: An opened S3PrefetchReader object</span>
-<span class="sd">    :raises: S3FileNotFoundError</span>
+<span class="sd">    :param s3_url: S3 URL of the object to read.</span>
+<span class="sd">    :param mode: Binary (``rb``) or text (``r``) mode.</span>
+<span class="sd">    :param encoding: Text encoding for decoding the object in text mode.</span>
+<span class="sd">    :param errors: How to handle decoding errors in text mode.</span>
+<span class="sd">    :param followlinks: Follow an S3 symbolic link before opening the object.</span>
+<span class="sd">    :param max_workers: Private download thread count. The default ``None``</span>
+<span class="sd">        uses the shared thread pool.</span>
+<span class="sd">    :param block_size: Size of each download block in bytes (default 8 MiB).</span>
+<span class="sd">    :returns: A binary reader or its text wrapper. Close it after use.</span>
+<span class="sd">    :raises ValueError: If the mode is unsupported.</span>
+<span class="sd">    :raises S3FileNotFoundError: If the object does not exist.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">mode</span> <span class="o">!=</span> <span class="s2">"rb"</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"unacceptable mode: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">mode</span><span class="p">)</span>
@@ -1131,31 +1127,34 @@
     <span class="n">cache_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"lru"</span><span class="p">,</span>
     <span class="n">max_workers</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">block_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_BLOCK_SIZE</span><span class="p">,</span>
+    <span class="n">max_buffer_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">READER_MAX_BUFFER_SIZE</span><span class="p">,</span>
+    <span class="n">block_forward</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">S3ShareCacheReader</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Open a asynchronous prefetch reader, to support fast sequential read and</span>
-<span class="sd">    random read</span>
+<span class="w">    </span><span class="sd">"""Open an S3 reader that shares cached blocks with other open handles.</span>
 
-<span class="sd">    .. note ::</span>
+<span class="sd">    Readers in the same thread with the same cache key and byte budget share</span>
+<span class="sd">    a cache but keep independent positions. Reuse requires the same client,</span>
+<span class="sd">    object URL, ETag and byte range. By default, each open still fetches the</span>
+<span class="sd">    first block to determine the object size and version.</span>
 
-<span class="sd">        User should make sure that reader / writer are closed correctly</span>
-
-<span class="sd">        Supports context manager</span>
-
-<span class="sd">        Some parameter setting may perform well: max_workers=10 or 20,</span>
-<span class="sd">        block_size=8 or 16 MB, default value None means using global thread pool</span>
-
-<span class="sd">    :param s3_url: s3 path</span>
-<span class="sd">    :param mode: only support "r" or "rb"</span>
-<span class="sd">    :param encoding: encoding is the name of the encoding used to decode or encode</span>
-<span class="sd">        the file. This should only be used in text mode.</span>
-<span class="sd">    :param errors: errors is an optional string that specifies how encoding and</span>
-<span class="sd">        decoding errors are to be handled—this cannot be used in binary mode.</span>
-<span class="sd">    :param followlinks: follow symbolic link, default `False`</span>
-<span class="sd">    :param max_workers: Max download thread number, None by default</span>
-<span class="sd">    :param block_size: Max data size downloaded by each thread, in bytes,</span>
-<span class="sd">        8MB by default</span>
-<span class="sd">    :returns: An opened S3ShareCacheReader object</span>
-<span class="sd">    :raises: S3FileNotFoundError</span>
+<span class="sd">    :param s3_url: S3 URL of the object to read.</span>
+<span class="sd">    :param mode: Binary (``rb``) or text (``r``) mode.</span>
+<span class="sd">    :param encoding: Text encoding for decoding the object in text mode.</span>
+<span class="sd">    :param errors: How to handle decoding errors in text mode.</span>
+<span class="sd">    :param followlinks: Follow an S3 symbolic link before opening the object.</span>
+<span class="sd">    :param max_workers: Private download thread count. The default ``None``</span>
+<span class="sd">        uses the shared thread pool.</span>
+<span class="sd">    :param block_size: Size of each download block in bytes (default 8 MiB).</span>
+<span class="sd">    :param cache_key: Name of the cache group within the current thread.</span>
+<span class="sd">    :param max_buffer_size: Shared budget in bytes for cached and in-flight</span>
+<span class="sd">        ranges. Zero disables caching and read-ahead.</span>
+<span class="sd">    :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">        If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">        ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">        the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">    :returns: A binary reader or its text wrapper. Close it after use.</span>
+<span class="sd">    :raises ValueError: If the mode is unsupported or the window is too large.</span>
+<span class="sd">    :raises S3FileNotFoundError: If the object does not exist.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">mode</span> <span class="o">!=</span> <span class="s2">"rb"</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"unacceptable mode: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">mode</span><span class="p">)</span>
@@ -1179,6 +1178,8 @@
         <span class="n">max_retries</span><span class="o">=</span><span class="n">max_retries</span><span class="p">,</span>
         <span class="n">max_workers</span><span class="o">=</span><span class="n">max_workers</span><span class="p">,</span>
         <span class="n">block_size</span><span class="o">=</span><span class="n">block_size</span><span class="p">,</span>
+        <span class="n">max_buffer_size</span><span class="o">=</span><span class="n">max_buffer_size</span><span class="p">,</span>
+        <span class="n">block_forward</span><span class="o">=</span><span class="n">block_forward</span><span class="p">,</span>
         <span class="n">profile_name</span><span class="o">=</span><span class="n">s3_url</span><span class="o">.</span><span class="n">_profile_name</span><span class="p">,</span>
     <span class="p">)</span></div>
 
@@ -1320,41 +1321,35 @@
     <span class="n">cache_path</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">atomic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IO</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Open an asynchronous prefetch reader, to support fast sequential read</span>
+<span class="w">    </span><span class="sd">"""Open an S3 object for buffered reading or writing.</span>
 
-<span class="sd">    .. note ::</span>
+<span class="sd">    Read-only handles use range requests and a block cache. By default, opening</span>
+<span class="sd">    fetches the first block. Set ``MEGFILE_READER_LAZY_PREFETCH=true`` before</span>
+<span class="sd">    importing megfile to fetch only metadata until the first read. Append and</span>
+<span class="sd">    update modes use a memory or disk cache instead of the prefetch reader.</span>
 
-<span class="sd">        User should make sure that reader / writer are closed correctly</span>
-
-<span class="sd">        Supports context manager</span>
-
-<span class="sd">        Some parameter setting may perform well: max_workers=10 or 20,</span>
-<span class="sd">        default value None means using global thread pool</span>
-
-<span class="sd">    :param s3_url: s3 path</span>
-<span class="sd">    :param mode: Mode to open file, could be one of "rb", "wb", "ab", "rb+", "wb+"</span>
-<span class="sd">        or "ab+"</span>
-<span class="sd">    :param encoding: encoding is the name of the encoding used to decode or encode</span>
-<span class="sd">        the file. This should only be used in text mode.</span>
-<span class="sd">    :param errors: errors is an optional string that specifies how encoding and</span>
-<span class="sd">        decoding errors are to be handled—this cannot be used in binary mode.</span>
-<span class="sd">    :param followlinks: follow symbolic link, default `False`</span>
-<span class="sd">    :param max_workers: Max download / upload thread number, `None` by default,</span>
-<span class="sd">        will use global thread pool with 8 threads.</span>
-<span class="sd">    :param max_buffer_size: Max cached buffer size in memory, 128MB by default.</span>
-<span class="sd">        Set to `0` will disable cache.</span>
-<span class="sd">    :param block_forward: How many blocks of data cached from offset position, only for</span>
-<span class="sd">        read mode.</span>
-<span class="sd">    :param block_size: Size of single block.</span>
-<span class="sd">        Each block will be uploaded by single thread.</span>
-<span class="sd">    :param limited_seekable: If write-handle supports limited seek</span>
-<span class="sd">        (both file head part and tail part can seek block_size).</span>
-<span class="sd">        Notes: This parameter are valid only for write-handle.</span>
-<span class="sd">        Read-handle support arbitrary seek</span>
-<span class="sd">    :param buffered: If you are operating pickle file without .pkl or .pickle extension,</span>
-<span class="sd">        please set this to True to avoid the performance issue.</span>
-<span class="sd">    :returns: An opened File object</span>
-<span class="sd">    :raises: S3FileNotFoundError</span>
+<span class="sd">    :param s3_url: S3 URL of the object.</span>
+<span class="sd">    :param mode: Read, write, append or update mode, in binary or text form.</span>
+<span class="sd">    :param encoding: Text encoding for text mode.</span>
+<span class="sd">    :param errors: How to handle encoding or decoding errors in text mode.</span>
+<span class="sd">    :param followlinks: Follow an S3 symbolic link before opening the object.</span>
+<span class="sd">    :param max_workers: Private transfer thread count, or ``None`` for a shared pool.</span>
+<span class="sd">    :param max_buffer_size: Buffer budget in bytes. For reads, the default is</span>
+<span class="sd">        128 MiB and zero disables caching and read-ahead.</span>
+<span class="sd">    :param block_size: Transfer block size in bytes (default 8 MiB for reads).</span>
+<span class="sd">    :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">        If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">        ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">        the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">    :param share_cache_key: Share cached ranges with readers in the same thread</span>
+<span class="sd">        using this key and byte budget. The default ``None`` keeps a private cache.</span>
+<span class="sd">    :param buffered: Wrap the handle in an additional Python I/O buffer.</span>
+<span class="sd">    :param limited_seekable: Allow writes to seek within the first and last blocks.</span>
+<span class="sd">    :param cache_path: Local file for append or update mode. Omit to use memory.</span>
+<span class="sd">    :param atomic: Abort pending writes if the context exits with an exception.</span>
+<span class="sd">    :returns: A file-like object that can be used as a context manager.</span>
+<span class="sd">    :raises ValueError: If the mode is unsupported or the window is too large.</span>
+<span class="sd">    :raises S3FileNotFoundError: If a requested input object does not exist.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">mode</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"rb"</span><span class="p">,</span> <span class="s2">"wb"</span><span class="p">,</span> <span class="s2">"ab"</span><span class="p">,</span> <span class="s2">"rb+"</span><span class="p">,</span> <span class="s2">"wb+"</span><span class="p">,</span> <span class="s2">"ab+"</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"unacceptable mode: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">mode</span><span class="p">)</span>
@@ -1391,11 +1386,14 @@
 
     <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"rb"</span><span class="p">:</span>
         <span class="n">block_size</span> <span class="o">=</span> <span class="n">block_size</span> <span class="ow">or</span> <span class="n">READER_BLOCK_SIZE</span>
+        <span class="k">if</span> <span class="n">max_buffer_size</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">max_buffer_size</span> <span class="o">=</span> <span class="n">READER_MAX_BUFFER_SIZE</span>
         <span class="k">if</span> <span class="n">share_cache_key</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">reader</span> <span class="o">=</span> <span class="n">S3ShareCacheReader</span><span class="p">(</span>
                 <span class="n">bucket</span><span class="p">,</span>
                 <span class="n">key</span><span class="p">,</span>
                 <span class="n">cache_key</span><span class="o">=</span><span class="n">share_cache_key</span><span class="p">,</span>
+                <span class="n">max_buffer_size</span><span class="o">=</span><span class="n">max_buffer_size</span><span class="p">,</span>
                 <span class="n">s3_client</span><span class="o">=</span><span class="n">client</span><span class="p">,</span>
                 <span class="n">max_retries</span><span class="o">=</span><span class="n">max_retries</span><span class="p">,</span>
                 <span class="n">max_workers</span><span class="o">=</span><span class="n">max_workers</span><span class="p">,</span>
@@ -1404,8 +1402,6 @@
                 <span class="n">profile_name</span><span class="o">=</span><span class="n">s3_url</span><span class="o">.</span><span class="n">_profile_name</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">max_buffer_size</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">max_buffer_size</span> <span class="o">=</span> <span class="n">READER_MAX_BUFFER_SIZE</span>
             <span class="n">reader</span> <span class="o">=</span> <span class="n">S3PrefetchReader</span><span class="p">(</span>
                 <span class="n">bucket</span><span class="p">,</span>
                 <span class="n">key</span><span class="p">,</span>
@@ -1544,7 +1540,7 @@
     <span class="n">dst_url</span> <span class="o">=</span> <span class="n">fspath</span><span class="p">(</span><span class="n">dst_url</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">is_fs</span><span class="p">(</span><span class="n">dst_url</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"dst_url is not fs path: </span><span class="si">{</span><span class="n">dst_url</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="n">dst_url</span> <span class="ow">or</span> <span class="n">dst_url</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"/"</span><span class="p">):</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">dst_url</span> <span class="ow">or</span> <span class="n">dst_url</span><span class="o">.</span><span class="n">endswith</span><span class="p">((</span><span class="s2">"/"</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">sep</span><span class="p">)):</span>
         <span class="k">raise</span> <span class="n">S3IsADirectoryError</span><span class="p">(</span><span class="s2">"Is a directory: </span><span class="si">%r</span><span class="s2">"</span> <span class="o">%</span> <span class="n">dst_url</span><span class="p">)</span>
 
     <span class="n">dst_path</span> <span class="o">=</span> <span class="n">FSPath</span><span class="p">(</span><span class="n">dst_url</span><span class="p">)</span>
@@ -1828,13 +1824,18 @@
         <span class="k">else</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_s3_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>
 
+<div class="viewcode-block" id="S3Path.path_with_protocol">
+<a class="viewcode-back" href="../../megfile.s3_path.html#megfile.s3_path.S3Path.path_with_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_with_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return path with protocol, like file:///root, s3://bucket/key"""</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">root</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">root</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span></div>
 
+
+<div class="viewcode-block" id="S3Path.path_without_protocol">
+<a class="viewcode-back" href="../../megfile.s3_path.html#megfile.s3_path.S3Path.path_without_protocol">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">path_without_protocol</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -1843,12 +1844,16 @@
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">)</span> <span class="p">:]</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span></div>
 
+
+<div class="viewcode-block" id="S3Path.root">
+<a class="viewcode-back" href="../../megfile.s3_path.html#megfile.s3_path.S3Path.root">[docs]</a>
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">root</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return root of the path, like s3://"""</span>
-        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_protocol_with_profile</span><span class="si">}</span><span class="s2">://"</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_protocol_with_profile</span><span class="si">}</span><span class="s2">://"</span></div>
+
 
     <span class="nd">@cached_property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_client</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
@@ -2996,6 +3001,26 @@
         <span class="n">s3_open_func</span><span class="p">:</span> <span class="n">Callable</span> <span class="o">=</span> <span class="n">s3_open</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">IO</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Open this object with the selected S3 opener.</span>
+
+<span class="sd">        The default :func:`s3_buffered_open` uses a seekable prefetch reader in</span>
+<span class="sd">        read-only mode. Custom openers receive only the options they accept.</span>
+
+<span class="sd">        :param mode: File mode, such as ``r`` for text or ``rb`` for bytes.</span>
+<span class="sd">        :param encoding: Text encoding for text mode.</span>
+<span class="sd">        :param errors: Error handling policy for text mode.</span>
+<span class="sd">        :param s3_open_func: Function that opens the S3 object.</span>
+<span class="sd">        :param block_size: Size of each download block in bytes.</span>
+<span class="sd">        :param max_buffer_size: Read cache budget in bytes. Zero disables caching</span>
+<span class="sd">            and read-ahead.</span>
+<span class="sd">        :param max_workers: Download threads, or ``None`` for a shared pool.</span>
+<span class="sd">        :param block_forward: Read-ahead adjusts automatically by default (``None``).</span>
+<span class="sd">            If you know you will read sequentially, pass a positive integer such as</span>
+<span class="sd">            ``block_forward=8`` to skip gradual growth and use a fixed window from</span>
+<span class="sd">            the first read. Set ``0`` to disable read-ahead.</span>
+<span class="sd">        :param share_cache_key: Optional cache group for readers in the same thread.</span>
+<span class="sd">        :returns: The file-like object returned by the opener.</span>
+<span class="sd">        """</span>
         <span class="k">return</span> <span class="n">s3_open_func</span><span class="p">(</span>
             <span class="bp">self</span><span class="p">,</span>
             <span class="n">mode</span><span class="p">,</span>

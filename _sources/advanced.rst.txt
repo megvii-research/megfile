@@ -6,3 +6,4 @@ Advanced User Guide
 
    advanced/custom_protocol
    advanced/glob
+   prefetch-reader-guide

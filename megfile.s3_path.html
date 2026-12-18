@@ -48,6 +48,7 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
 <li class="toctree-l1 current"><a class="reference internal" href="megfile.html">API Reference</a><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="megfile.smart.html">megfile.smart module</a></li>
@@ -465,18 +466,42 @@ This function is to test the target bucket have WRITE access.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="megfile.s3_path.S3Path.open">
 <span class="sig-name descname"><span class="pre">open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">mode:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'r'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">encoding:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">errors:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">s3_open_func:</span> <span class="pre">~typing.Callable</span> <span class="pre">=</span> <span class="pre">&lt;function</span> <span class="pre">s3_buffered_open&gt;</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">**kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">IO</span></span></span><a class="reference internal" href="_modules/megfile/s3_path.html#S3Path.open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.S3Path.open" title="Link to this definition"></a></dt>
-<dd><p>Open the file with mode.</p>
+<dd><p>Open this object with the selected S3 opener.</p>
+<p>The default <a class="reference internal" href="#megfile.s3_path.s3_buffered_open" title="megfile.s3_path.s3_buffered_open"><code class="xref py py-func docutils literal notranslate"><span class="pre">s3_buffered_open()</span></code></a> uses a seekable prefetch reader in
+read-only mode. Custom openers receive only the options they accept.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>mode</strong> – File mode, such as <code class="docutils literal notranslate"><span class="pre">r</span></code> for text or <code class="docutils literal notranslate"><span class="pre">rb</span></code> for bytes.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for text mode.</p></li>
+<li><p><strong>errors</strong> – Error handling policy for text mode.</p></li>
+<li><p><strong>s3_open_func</strong> – Function that opens the S3 object.</p></li>
+<li><p><strong>block_size</strong> – Size of each download block in bytes.</p></li>
+<li><p><strong>max_buffer_size</strong> – Read cache budget in bytes. Zero disables caching
+and read-ahead.</p></li>
+<li><p><strong>max_workers</strong> – Download threads, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for a shared pool.</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead adjusts automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>).
+If you know you will read sequentially, pass a positive integer such as
+<code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> to skip gradual growth and use a fixed window from
+the first read. Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
+<li><p><strong>share_cache_key</strong> – Optional cache group for readers in the same thread.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>The file-like object returned by the opener.</p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="megfile.s3_path.S3Path.path_with_protocol">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">path_with_protocol</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="headerlink" href="#megfile.s3_path.S3Path.path_with_protocol" title="Link to this definition"></a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">path_with_protocol</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="reference internal" href="_modules/megfile/s3_path.html#S3Path.path_with_protocol"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.S3Path.path_with_protocol" title="Link to this definition"></a></dt>
 <dd><p>Return path with protocol, like <a class="reference external" href="file:///root">file:///root</a>, s3://bucket/key</p>
 </dd></dl>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="megfile.s3_path.S3Path.path_without_protocol">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">path_without_protocol</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="headerlink" href="#megfile.s3_path.S3Path.path_without_protocol" title="Link to this definition"></a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">path_without_protocol</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="reference internal" href="_modules/megfile/s3_path.html#S3Path.path_without_protocol"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.S3Path.path_without_protocol" title="Link to this definition"></a></dt>
 <dd><p>Return path without protocol, example: if path is s3://bucket/key,
 return bucket/key</p>
 </dd></dl>
@@ -535,7 +560,7 @@ raise S3FileNotFoundError</p>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="megfile.s3_path.S3Path.root">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">root</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="headerlink" href="#megfile.s3_path.S3Path.root" title="Link to this definition"></a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">root</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span></em><a class="reference internal" href="_modules/megfile/s3_path.html#S3Path.root"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.S3Path.root" title="Link to this definition"></a></dt>
 <dd><p>Return root of the path, like s3://</p>
 </dd></dl>
 
@@ -772,46 +797,43 @@ test if a path is s3 path.</p></li>
 <dl class="py function">
 <dt class="sig sig-object py" id="megfile.s3_path.s3_buffered_open">
 <span class="sig-prename descclassname"><span class="pre">megfile.s3_path.</span></span><span class="sig-name descname"><span class="pre">s3_buffered_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">s3_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePath</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">followlinks</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_buffer_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_forward</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">limited_seekable</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">buffered</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">share_cache_key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cache_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">atomic</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">IO</span></span></span><a class="reference internal" href="_modules/megfile/s3_path.html#s3_buffered_open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.s3_buffered_open" title="Link to this definition"></a></dt>
-<dd><p>Open an asynchronous prefetch reader, to support fast sequential read</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>User should make sure that reader / writer are closed correctly</p>
-<p>Supports context manager</p>
-<p>Some parameter setting may perform well: max_workers=10 or 20,
-default value None means using global thread pool</p>
-</div>
+<dd><p>Open an S3 object for buffered reading or writing.</p>
+<p>Read-only handles use range requests and a block cache. By default, opening
+fetches the first block. Set <code class="docutils literal notranslate"><span class="pre">MEGFILE_READER_LAZY_PREFETCH=true</span></code> before
+importing megfile to fetch only metadata until the first read. Append and
+update modes use a memory or disk cache instead of the prefetch reader.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>s3_url</strong> – s3 path</p></li>
-<li><p><strong>mode</strong> – Mode to open file, could be one of “rb”, “wb”, “ab”, “rb+”, “wb+”
-or “ab+”</p></li>
-<li><p><strong>encoding</strong> – encoding is the name of the encoding used to decode or encode
-the file. This should only be used in text mode.</p></li>
-<li><p><strong>errors</strong> – errors is an optional string that specifies how encoding and
-decoding errors are to be handled—this cannot be used in binary mode.</p></li>
-<li><p><strong>followlinks</strong> – follow symbolic link, default <cite>False</cite></p></li>
-<li><p><strong>max_workers</strong> – Max download / upload thread number, <cite>None</cite> by default,
-will use global thread pool with 8 threads.</p></li>
-<li><p><strong>max_buffer_size</strong> – Max cached buffer size in memory, 128MB by default.
-Set to <cite>0</cite> will disable cache.</p></li>
-<li><p><strong>block_forward</strong> – How many blocks of data cached from offset position, only for
-read mode.</p></li>
-<li><p><strong>block_size</strong> – Size of single block.
-Each block will be uploaded by single thread.</p></li>
-<li><p><strong>limited_seekable</strong> – If write-handle supports limited seek
-(both file head part and tail part can seek block_size).
-Notes: This parameter are valid only for write-handle.
-Read-handle support arbitrary seek</p></li>
-<li><p><strong>buffered</strong> – If you are operating pickle file without .pkl or .pickle extension,
-please set this to True to avoid the performance issue.</p></li>
+<li><p><strong>s3_url</strong> – S3 URL of the object.</p></li>
+<li><p><strong>mode</strong> – Read, write, append or update mode, in binary or text form.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for text mode.</p></li>
+<li><p><strong>errors</strong> – How to handle encoding or decoding errors in text mode.</p></li>
+<li><p><strong>followlinks</strong> – Follow an S3 symbolic link before opening the object.</p></li>
+<li><p><strong>max_workers</strong> – Private transfer thread count, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for a shared pool.</p></li>
+<li><p><strong>max_buffer_size</strong> – Buffer budget in bytes. For reads, the default is
+128 MiB and zero disables caching and read-ahead.</p></li>
+<li><p><strong>block_size</strong> – Transfer block size in bytes (default 8 MiB for reads).</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead adjusts automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>).
+If you know you will read sequentially, pass a positive integer such as
+<code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> to skip gradual growth and use a fixed window from
+the first read. Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
+<li><p><strong>share_cache_key</strong> – Share cached ranges with readers in the same thread
+using this key and byte budget. The default <code class="docutils literal notranslate"><span class="pre">None</span></code> keeps a private cache.</p></li>
+<li><p><strong>buffered</strong> – Wrap the handle in an additional Python I/O buffer.</p></li>
+<li><p><strong>limited_seekable</strong> – Allow writes to seek within the first and last blocks.</p></li>
+<li><p><strong>cache_path</strong> – Local file for append or update mode. Omit to use memory.</p></li>
+<li><p><strong>atomic</strong> – Abort pending writes if the context exits with an exception.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>An opened File object</p>
+<dd class="field-even"><p>A file-like object that can be used as a context manager.</p>
 </dd>
 <dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p>S3FileNotFoundError</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ValueError</strong> – If the mode is unsupported or the window is too large.</p></li>
+<li><p><strong>S3FileNotFoundError</strong> – If a requested input object does not exist.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
@@ -946,46 +968,43 @@ the data size (in bytes) of copy since the last call</p></li>
 <dl class="py function">
 <dt class="sig sig-object py" id="megfile.s3_path.s3_open">
 <span class="sig-prename descclassname"><span class="pre">megfile.s3_path.</span></span><span class="sig-name descname"><span class="pre">s3_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">s3_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePath</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">followlinks</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_buffer_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_forward</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">limited_seekable</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">buffered</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">share_cache_key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cache_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">atomic</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">IO</span></span></span><a class="headerlink" href="#megfile.s3_path.s3_open" title="Link to this definition"></a></dt>
-<dd><p>Open an asynchronous prefetch reader, to support fast sequential read</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>User should make sure that reader / writer are closed correctly</p>
-<p>Supports context manager</p>
-<p>Some parameter setting may perform well: max_workers=10 or 20,
-default value None means using global thread pool</p>
-</div>
+<dd><p>Open an S3 object for buffered reading or writing.</p>
+<p>Read-only handles use range requests and a block cache. By default, opening
+fetches the first block. Set <code class="docutils literal notranslate"><span class="pre">MEGFILE_READER_LAZY_PREFETCH=true</span></code> before
+importing megfile to fetch only metadata until the first read. Append and
+update modes use a memory or disk cache instead of the prefetch reader.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>s3_url</strong> – s3 path</p></li>
-<li><p><strong>mode</strong> – Mode to open file, could be one of “rb”, “wb”, “ab”, “rb+”, “wb+”
-or “ab+”</p></li>
-<li><p><strong>encoding</strong> – encoding is the name of the encoding used to decode or encode
-the file. This should only be used in text mode.</p></li>
-<li><p><strong>errors</strong> – errors is an optional string that specifies how encoding and
-decoding errors are to be handled—this cannot be used in binary mode.</p></li>
-<li><p><strong>followlinks</strong> – follow symbolic link, default <cite>False</cite></p></li>
-<li><p><strong>max_workers</strong> – Max download / upload thread number, <cite>None</cite> by default,
-will use global thread pool with 8 threads.</p></li>
-<li><p><strong>max_buffer_size</strong> – Max cached buffer size in memory, 128MB by default.
-Set to <cite>0</cite> will disable cache.</p></li>
-<li><p><strong>block_forward</strong> – How many blocks of data cached from offset position, only for
-read mode.</p></li>
-<li><p><strong>block_size</strong> – Size of single block.
-Each block will be uploaded by single thread.</p></li>
-<li><p><strong>limited_seekable</strong> – If write-handle supports limited seek
-(both file head part and tail part can seek block_size).
-Notes: This parameter are valid only for write-handle.
-Read-handle support arbitrary seek</p></li>
-<li><p><strong>buffered</strong> – If you are operating pickle file without .pkl or .pickle extension,
-please set this to True to avoid the performance issue.</p></li>
+<li><p><strong>s3_url</strong> – S3 URL of the object.</p></li>
+<li><p><strong>mode</strong> – Read, write, append or update mode, in binary or text form.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for text mode.</p></li>
+<li><p><strong>errors</strong> – How to handle encoding or decoding errors in text mode.</p></li>
+<li><p><strong>followlinks</strong> – Follow an S3 symbolic link before opening the object.</p></li>
+<li><p><strong>max_workers</strong> – Private transfer thread count, or <code class="docutils literal notranslate"><span class="pre">None</span></code> for a shared pool.</p></li>
+<li><p><strong>max_buffer_size</strong> – Buffer budget in bytes. For reads, the default is
+128 MiB and zero disables caching and read-ahead.</p></li>
+<li><p><strong>block_size</strong> – Transfer block size in bytes (default 8 MiB for reads).</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead adjusts automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>).
+If you know you will read sequentially, pass a positive integer such as
+<code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> to skip gradual growth and use a fixed window from
+the first read. Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
+<li><p><strong>share_cache_key</strong> – Share cached ranges with readers in the same thread
+using this key and byte budget. The default <code class="docutils literal notranslate"><span class="pre">None</span></code> keeps a private cache.</p></li>
+<li><p><strong>buffered</strong> – Wrap the handle in an additional Python I/O buffer.</p></li>
+<li><p><strong>limited_seekable</strong> – Allow writes to seek within the first and last blocks.</p></li>
+<li><p><strong>cache_path</strong> – Local file for append or update mode. Omit to use memory.</p></li>
+<li><p><strong>atomic</strong> – Abort pending writes if the context exits with an exception.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>An opened File object</p>
+<dd class="field-even"><p>A file-like object that can be used as a context manager.</p>
 </dd>
 <dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p>S3FileNotFoundError</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ValueError</strong> – If the mode is unsupported or the window is too large.</p></li>
+<li><p><strong>S3FileNotFoundError</strong> – If a requested input object does not exist.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
@@ -1028,71 +1047,72 @@ decoding errors are to be handled—this cannot be used in binary mode.</p></li>
 <dl class="py function">
 <dt class="sig sig-object py" id="megfile.s3_path.s3_prefetch_open">
 <span class="sig-prename descclassname"><span class="pre">megfile.s3_path.</span></span><span class="sig-name descname"><span class="pre">s3_prefetch_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">s3_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePath</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'rb'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">followlinks</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">8388608</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">S3PrefetchReader</span></span></span><a class="reference internal" href="_modules/megfile/s3_path.html#s3_prefetch_open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.s3_prefetch_open" title="Link to this definition"></a></dt>
-<dd><p>Open a asynchronous prefetch reader, to support fast sequential
-read and random read</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>User should make sure that reader / writer are closed correctly</p>
-<p>Supports context manager</p>
-<p>Some parameter setting may perform well: max_workers=10 or 20,
-block_size=8 or 16 MB, default value None means using global thread pool</p>
-</div>
+<dd><p>Open a seekable S3 reader with automatic read-ahead.</p>
+<p>By default, opening fetches the first block. For a sequential scan, use
+<a class="reference internal" href="#megfile.s3_path.s3_buffered_open" title="megfile.s3_path.s3_buffered_open"><code class="xref py py-func docutils literal notranslate"><span class="pre">s3_buffered_open()</span></code></a> with <code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code>, for example, to skip gradual
+growth and use a fixed window on the first read. That opener also accepts
+<code class="docutils literal notranslate"><span class="pre">max_buffer_size</span></code>.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>s3_url</strong> – s3 path</p></li>
-<li><p><strong>mode</strong> – only support “r” or “rb”</p></li>
-<li><p><strong>encoding</strong> – encoding is the name of the encoding used to decode or encode
-the file. This should only be used in text mode.</p></li>
-<li><p><strong>errors</strong> – errors is an optional string that specifies how encoding and
-decoding errors are to be handled—this cannot be used in binary mode.</p></li>
-<li><p><strong>followlinks</strong> – follow symbolic link, default <cite>False</cite></p></li>
-<li><p><strong>max_workers</strong> – Max download thread number, <cite>None</cite> by default</p></li>
-<li><p><strong>block_size</strong> – Max data size downloaded by each thread, in bytes,
-8MB by default</p></li>
+<li><p><strong>s3_url</strong> – S3 URL of the object to read.</p></li>
+<li><p><strong>mode</strong> – Binary (<code class="docutils literal notranslate"><span class="pre">rb</span></code>) or text (<code class="docutils literal notranslate"><span class="pre">r</span></code>) mode.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for decoding the object in text mode.</p></li>
+<li><p><strong>errors</strong> – How to handle decoding errors in text mode.</p></li>
+<li><p><strong>followlinks</strong> – Follow an S3 symbolic link before opening the object.</p></li>
+<li><p><strong>max_workers</strong> – Private download thread count. The default <code class="docutils literal notranslate"><span class="pre">None</span></code>
+uses the shared thread pool.</p></li>
+<li><p><strong>block_size</strong> – Size of each download block in bytes (default 8 MiB).</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>An opened S3PrefetchReader object</p>
+<dd class="field-even"><p>A binary reader or its text wrapper. Close it after use.</p>
 </dd>
 <dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p>S3FileNotFoundError</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ValueError</strong> – If the mode is unsupported.</p></li>
+<li><p><strong>S3FileNotFoundError</strong> – If the object does not exist.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="megfile.s3_path.s3_share_cache_open">
-<span class="sig-prename descclassname"><span class="pre">megfile.s3_path.</span></span><span class="sig-name descname"><span class="pre">s3_share_cache_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">s3_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePath</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'rb'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">followlinks</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cache_key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'lru'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">8388608</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">S3ShareCacheReader</span></span></span><a class="reference internal" href="_modules/megfile/s3_path.html#s3_share_cache_open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.s3_share_cache_open" title="Link to this definition"></a></dt>
-<dd><p>Open a asynchronous prefetch reader, to support fast sequential read and
-random read</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>User should make sure that reader / writer are closed correctly</p>
-<p>Supports context manager</p>
-<p>Some parameter setting may perform well: max_workers=10 or 20,
-block_size=8 or 16 MB, default value None means using global thread pool</p>
-</div>
+<span class="sig-prename descclassname"><span class="pre">megfile.s3_path.</span></span><span class="sig-name descname"><span class="pre">s3_share_cache_open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">s3_url</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePath</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'rb'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">followlinks</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cache_key</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'lru'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">8388608</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_buffer_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">134217728</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_forward</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">S3ShareCacheReader</span></span></span><a class="reference internal" href="_modules/megfile/s3_path.html#s3_share_cache_open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.s3_path.s3_share_cache_open" title="Link to this definition"></a></dt>
+<dd><p>Open an S3 reader that shares cached blocks with other open handles.</p>
+<p>Readers in the same thread with the same cache key and byte budget share
+a cache but keep independent positions. Reuse requires the same client,
+object URL, ETag and byte range. By default, each open still fetches the
+first block to determine the object size and version.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>s3_url</strong> – s3 path</p></li>
-<li><p><strong>mode</strong> – only support “r” or “rb”</p></li>
-<li><p><strong>encoding</strong> – encoding is the name of the encoding used to decode or encode
-the file. This should only be used in text mode.</p></li>
-<li><p><strong>errors</strong> – errors is an optional string that specifies how encoding and
-decoding errors are to be handled—this cannot be used in binary mode.</p></li>
-<li><p><strong>followlinks</strong> – follow symbolic link, default <cite>False</cite></p></li>
-<li><p><strong>max_workers</strong> – Max download thread number, None by default</p></li>
-<li><p><strong>block_size</strong> – Max data size downloaded by each thread, in bytes,
-8MB by default</p></li>
+<li><p><strong>s3_url</strong> – S3 URL of the object to read.</p></li>
+<li><p><strong>mode</strong> – Binary (<code class="docutils literal notranslate"><span class="pre">rb</span></code>) or text (<code class="docutils literal notranslate"><span class="pre">r</span></code>) mode.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for decoding the object in text mode.</p></li>
+<li><p><strong>errors</strong> – How to handle decoding errors in text mode.</p></li>
+<li><p><strong>followlinks</strong> – Follow an S3 symbolic link before opening the object.</p></li>
+<li><p><strong>max_workers</strong> – Private download thread count. The default <code class="docutils literal notranslate"><span class="pre">None</span></code>
+uses the shared thread pool.</p></li>
+<li><p><strong>block_size</strong> – Size of each download block in bytes (default 8 MiB).</p></li>
+<li><p><strong>cache_key</strong> – Name of the cache group within the current thread.</p></li>
+<li><p><strong>max_buffer_size</strong> – Shared budget in bytes for cached and in-flight
+ranges. Zero disables caching and read-ahead.</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead adjusts automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>).
+If you know you will read sequentially, pass a positive integer such as
+<code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> to skip gradual growth and use a fixed window from
+the first read. Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>An opened S3ShareCacheReader object</p>
+<dd class="field-even"><p>A binary reader or its text wrapper. Close it after use.</p>
 </dd>
 <dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p>S3FileNotFoundError</p>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ValueError</strong> – If the mode is unsupported or the window is too large.</p></li>
+<li><p><strong>S3FileNotFoundError</strong> – If the object does not exist.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>

@@ -45,6 +45,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../configuration.html">Configuration</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../megfile.html">API Reference</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cli.html">Command Line Interface</a></li>
@@ -79,9 +80,12 @@
            <div itemprop="articleBody">
              
   <h1>Source code for megfile.smart</h1><div class="highlight"><pre>
-<span></span><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span></span><span class="kn">import</span><span class="w"> </span><span class="nn">ntpath</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">defaultdict</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">PureWindowsPath</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">IO</span><span class="p">,</span>
     <span class="n">Any</span><span class="p">,</span>
@@ -528,6 +532,37 @@
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_join_transfer_path</span><span class="p">(</span>
+    <span class="n">destination</span><span class="p">:</span> <span class="n">PathLike</span><span class="p">,</span> <span class="n">relative</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">local_source</span><span class="p">:</span> <span class="nb">bool</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Rebuild a source-relative path using the destination's path rules.</span>
+
+<span class="sd">    :param destination: Destination root.</span>
+<span class="sd">    :param relative: Relative path in the source backend's syntax.</span>
+<span class="sd">    :param local_source: Whether the source uses native filesystem separators.</span>
+<span class="sd">    """</span>
+    <span class="n">parts</span> <span class="o">=</span> <span class="n">relative</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">sep</span> <span class="k">if</span> <span class="n">local_source</span> <span class="k">else</span> <span class="s2">"/"</span><span class="p">)</span>
+    <span class="n">target</span> <span class="o">=</span> <span class="n">SmartPath</span><span class="p">(</span><span class="n">destination</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">target</span><span class="o">.</span><span class="n">pathlike</span><span class="o">.</span><span class="n">protocol</span> <span class="o">==</span> <span class="s2">"file"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">local_source</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">parts</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">part</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">""</span><span class="p">,</span> <span class="s2">"."</span><span class="p">,</span> <span class="s2">".."</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span>
+                <span class="n">sys</span><span class="o">.</span><span class="n">platform</span> <span class="o">==</span> <span class="s2">"win32"</span>
+                <span class="ow">and</span> <span class="p">(</span>
+                    <span class="nb">any</span><span class="p">(</span><span class="n">c</span> <span class="ow">in</span> <span class="s1">'&lt;&gt;:"/</span><span class="se">\\</span><span class="s1">|?*'</span> <span class="ow">or</span> <span class="nb">ord</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">32</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">part</span><span class="p">)</span>
+                    <span class="ow">or</span> <span class="n">part</span><span class="o">.</span><span class="n">endswith</span><span class="p">((</span><span class="s2">" "</span><span class="p">,</span> <span class="s2">"."</span><span class="p">))</span>
+                    <span class="ow">or</span> <span class="p">(</span>
+                        <span class="n">ntpath</span><span class="o">.</span><span class="n">isreserved</span><span class="p">(</span><span class="n">part</span><span class="p">)</span>  <span class="c1"># pytype: disable=module-attr</span>
+                        <span class="k">if</span> <span class="n">sys</span><span class="o">.</span><span class="n">version_info</span> <span class="o">&gt;=</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">13</span><span class="p">)</span>
+                        <span class="k">else</span> <span class="n">PureWindowsPath</span><span class="p">(</span><span class="n">part</span><span class="p">)</span><span class="o">.</span><span class="n">is_reserved</span><span class="p">()</span>
+                    <span class="p">)</span>
+                <span class="p">)</span>
+            <span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Remote path component </span><span class="si">{</span><span class="n">part</span><span class="si">!r}</span><span class="s2"> violates local naming rules"</span>
+                <span class="p">)</span>
+    <span class="k">return</span> <span class="n">fspath</span><span class="p">(</span><span class="n">target</span><span class="o">.</span><span class="n">joinpath</span><span class="p">(</span><span class="o">*</span><span class="n">parts</span><span class="p">))</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_smart_sync_single_file</span><span class="p">(</span><span class="n">items</span><span class="p">:</span> <span class="nb">dict</span><span class="p">):</span>
     <span class="n">src_root_path</span> <span class="o">=</span> <span class="n">items</span><span class="p">[</span><span class="s2">"src_root_path"</span><span class="p">]</span>
     <span class="n">dst_root_path</span> <span class="o">=</span> <span class="n">items</span><span class="p">[</span><span class="s2">"dst_root_path"</span><span class="p">]</span>
@@ -540,10 +575,14 @@
     <span class="n">force</span> <span class="o">=</span> <span class="n">items</span><span class="p">[</span><span class="s2">"force"</span><span class="p">]</span>
     <span class="n">overwrite</span> <span class="o">=</span> <span class="n">items</span><span class="p">[</span><span class="s2">"overwrite"</span><span class="p">]</span>
 
-    <span class="n">content_path</span> <span class="o">=</span> <span class="n">smart_relpath</span><span class="p">(</span><span class="n">src_file_path</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="n">src_root_path</span><span class="p">)</span>
+    <span class="n">source</span> <span class="o">=</span> <span class="n">SmartPath</span><span class="p">(</span><span class="n">src_file_path</span><span class="p">)</span>
+    <span class="n">content_path</span> <span class="o">=</span> <span class="n">source</span><span class="o">.</span><span class="n">relpath</span><span class="p">(</span><span class="n">start</span><span class="o">=</span><span class="n">src_root_path</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">content_path</span><span class="p">)</span> <span class="ow">and</span> <span class="n">content_path</span> <span class="o">!=</span> <span class="s2">"."</span><span class="p">:</span>
-        <span class="n">content_path</span> <span class="o">=</span> <span class="n">content_path</span><span class="o">.</span><span class="n">lstrip</span><span class="p">(</span><span class="s2">"/"</span><span class="p">)</span>
-        <span class="n">dst_abs_file_path</span> <span class="o">=</span> <span class="n">smart_path_join</span><span class="p">(</span><span class="n">dst_root_path</span><span class="p">,</span> <span class="n">content_path</span><span class="p">)</span>
+        <span class="n">dst_abs_file_path</span> <span class="o">=</span> <span class="n">_join_transfer_path</span><span class="p">(</span>
+            <span class="n">dst_root_path</span><span class="p">,</span>
+            <span class="n">content_path</span><span class="p">,</span>
+            <span class="n">local_source</span><span class="o">=</span><span class="n">source</span><span class="o">.</span><span class="n">pathlike</span><span class="o">.</span><span class="n">protocol</span> <span class="o">==</span> <span class="s2">"file"</span><span class="p">,</span>
+        <span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="c1"># if content_path is empty, which means smart_isfile(src_path) is True,</span>
         <span class="c1"># this function is equal to smart_copy</span>
@@ -870,16 +909,24 @@
 <span class="sd">    :param buffering: buffering is an optional integer used to</span>
 <span class="sd">        set the buffering policy. Only be used when support.</span>
 <span class="sd">    :param followlinks: follow symbolic link, default `False`. Only be used when support</span>
-<span class="sd">    :param s3_open_func: Function used to open s3_url. Require the function includes</span>
-<span class="sd">        2 necessary parameters, file path and mode. only be used in s3 path.</span>
-<span class="sd">    :param max_workers: Max download / upload thread number, `None` by default,</span>
-<span class="sd">        will use global thread pool with 8 threads. Only be used in s3, http, hdfs.</span>
-<span class="sd">    :param max_buffer_size: Max cached buffer size in memory, 128MB by default.</span>
-<span class="sd">        Set to `0` will disable cache. Only be used in s3, http, hdfs.</span>
-<span class="sd">    :param block_forward: How many blocks of data cached from offset position, only for</span>
-<span class="sd">        read mode. Only be used in s3, http, hdfs.</span>
-<span class="sd">    :param block_size: Size of single block. Each block will be uploaded by single</span>
-<span class="sd">        thread. Only be used in s3, http, hdfs.</span>
+<span class="sd">    :param s3_open_func: S3 opener accepting a path and mode. The default</span>
+<span class="sd">        :func:`~megfile.s3_path.s3_buffered_open` supports read-ahead and</span>
+<span class="sd">        optional cache sharing. Other openers may accept fewer options.</span>
+<span class="sd">    :param max_workers: Private transfer thread count. By default, prefetch</span>
+<span class="sd">        readers share a pool of eight threads per reader class and process.</span>
+<span class="sd">    :param max_buffer_size: Buffer budget in bytes. Prefetch readers default</span>
+<span class="sd">        to 128 MiB. Set to ``0`` to disable caching and read-ahead.</span>
+<span class="sd">    :param block_forward: Read-ahead for S3, HTTP(S), HDFS and WebDAV adjusts</span>
+<span class="sd">        automatically by default (``None``). If you know you will read sequentially,</span>
+<span class="sd">        pass a positive integer to skip gradual growth and use a fixed window</span>
+<span class="sd">        from the first read. With the default eight workers, try ``block_forward=8``.</span>
+<span class="sd">        The cache must then hold the current block and eight blocks ahead</span>
+<span class="sd">        (at least 72 MiB with 8 MiB blocks). Set ``0`` to disable read-ahead.</span>
+<span class="sd">    :param block_size: Transfer block size in bytes. Prefetch readers default</span>
+<span class="sd">        to 8 MiB per block.</span>
+<span class="sd">    :param share_cache_key: Optional S3 cache group. Readers in the same thread</span>
+<span class="sd">        with the same key and byte budget can reuse downloads while keeping</span>
+<span class="sd">        independent positions.</span>
 <span class="sd">    :param buffered: If you are operating pickle file without .pkl or .pickle extension,</span>
 <span class="sd">        please set this to True to avoid the performance issue.</span>
 
@@ -1271,7 +1318,7 @@
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        :param path: Path to cache</span>
 <span class="sd">        :type path: str</span>
-<span class="sd">        :param cache_path: Path to cache file, defaults to None, will use ``/tmp``</span>
+<span class="sd">        :param cache_path: Cache filename. Defaults to the system temp directory.</span>
 <span class="sd">        :type cache_path: Optional[str], optional</span>
 <span class="sd">        :param mode: Mode to open cache file, defaults to "r"</span>
 <span class="sd">        :type mode: str, optional</span>

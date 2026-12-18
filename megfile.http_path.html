@@ -48,6 +48,7 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="readme.html">Getting Started</a></li>
 <li class="toctree-l1"><a class="reference internal" href="path_format.html">Path Format</a></li>
+<li class="toctree-l1"><a class="reference internal" href="windows.html">Windows</a></li>
 <li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
 <li class="toctree-l1 current"><a class="reference internal" href="megfile.html">API Reference</a><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="megfile.smart.html">megfile.smart module</a></li>
@@ -181,31 +182,32 @@
 <dl class="py method">
 <dt class="sig sig-object py" id="megfile.http_path.HttpPath.open">
 <span class="sig-name descname"><span class="pre">open</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">mode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'rb'</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_workers</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_buffer_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">134217728</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_forward</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">block_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">8388608</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">BufferedReader</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">HttpPrefetchReader</span></span></span><a class="reference internal" href="_modules/megfile/http_path.html#HttpPath.open"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.http_path.HttpPath.open" title="Link to this definition"></a></dt>
-<dd><p>Open a BytesIO to read binary data of given http(s) url</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>Essentially, it reads data of http(s) url to memory by requests,
-and then return BytesIO to user.</p>
-</div>
+<dd><p>Open an HTTP or HTTPS response for reading.</p>
+<p>The reader uses range requests when the server advertises byte ranges,
+the content spans at least two full blocks and no content encoding is
+present. Otherwise it streams the response without block prefetching.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>mode</strong> – Only supports ‘r’ or ‘rb’ mode now</p></li>
-<li><p><strong>encoding</strong> – encoding is the name of the encoding used to decode or encode
-the file. This should only be used in text mode.</p></li>
-<li><p><strong>errors</strong> – errors is an optional string that specifies how encoding and
-decoding errors are to be handled—this cannot be used in binary mode.</p></li>
-<li><p><strong>max_workers</strong> – Max download thread number, <cite>None</cite> by default,
-will use global thread pool with 8 threads.</p></li>
-<li><p><strong>max_buffer_size</strong> – Max cached buffer size in memory, 128MB by default.
-Set to <cite>0</cite> will disable cache.</p></li>
-<li><p><strong>block_forward</strong> – How many blocks of data cached from offset position</p></li>
-<li><p><strong>block_size</strong> – Size of single block, 8MB by default. Each block will
-be uploaded or downloaded by single thread.</p></li>
+<li><p><strong>mode</strong> – Text (<code class="docutils literal notranslate"><span class="pre">r</span></code>) or binary (<code class="docutils literal notranslate"><span class="pre">rb</span></code>) read mode.</p></li>
+<li><p><strong>encoding</strong> – Text encoding for text mode.</p></li>
+<li><p><strong>errors</strong> – Error handling policy for text mode.</p></li>
+<li><p><strong>max_workers</strong> – Private download thread count. The default <code class="docutils literal notranslate"><span class="pre">None</span></code>
+uses the shared thread pool.</p></li>
+<li><p><strong>block_size</strong> – Size of each download block in bytes (default 8 MiB).</p></li>
+<li><p><strong>max_buffer_size</strong> – Read cache budget in bytes (default 128 MiB).
+Zero disables caching and read-ahead.</p></li>
+<li><p><strong>block_forward</strong> – Read-ahead adjusts automatically by default (<code class="docutils literal notranslate"><span class="pre">None</span></code>).
+If you know you will read sequentially, pass a positive integer such as
+<code class="docutils literal notranslate"><span class="pre">block_forward=8</span></code> to skip gradual growth and use a fixed window from
+the first read. Set <code class="docutils literal notranslate"><span class="pre">0</span></code> to disable read-ahead.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>A file-like object with http(s) data</p>
+<dd class="field-even"><p>A file-like object in the requested mode.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>ValueError</strong> – If the mode is unsupported or the window is too large.</p>
 </dd>
 </dl>
 </dd></dl>
@@ -217,7 +219,7 @@ be uploaded or downloaded by single thread.</p></li>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="megfile.http_path.HttpPath.session">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">session</span></span><a class="headerlink" href="#megfile.http_path.HttpPath.session" title="Link to this definition"></a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">session</span></span><a class="reference internal" href="_modules/megfile/http_path.html#HttpPath.session"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#megfile.http_path.HttpPath.session" title="Link to this definition"></a></dt>
 <dd></dd></dl>
 
 <dl class="py method">
